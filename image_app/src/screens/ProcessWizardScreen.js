@@ -99,6 +99,10 @@ export default function ProcessWizardScreen({ route, navigation }) {
   const [fullScreenPreview, setFullScreenPreview] = useState(null);
   const [toast, setToast] = useState(null);
   const sheetRef = useRef(null);
+  const allowExitRef = useRef(false);
+  const sessionHistoryIdRef = useRef(
+    `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  );
 
   // Add to Product Master modal state (Step 4)
   const [addProductOpen, setAddProductOpen] = useState(false);
@@ -153,6 +157,9 @@ export default function ProcessWizardScreen({ route, navigation }) {
 
   useEffect(() => {
     const unsubscribe = navigation.addListener('beforeRemove', (e) => {
+      if (allowExitRef.current) {
+        return;
+      }
       const actionType = e.data?.action?.type;
       if (step <= 1 || (actionType !== 'GO_BACK' && actionType !== 'POP')) {
         return;
@@ -162,6 +169,15 @@ export default function ProcessWizardScreen({ route, navigation }) {
     });
     return unsubscribe;
   }, [navigation, step]);
+
+  const goToProcessingAgain = () => {
+    allowExitRef.current = true;
+    if (typeof navigation.popToTop === 'function') {
+      navigation.popToTop();
+      return;
+    }
+    navigation.navigate('ProcessHome');
+  };
 
   useEffect(() => {
     api
@@ -589,6 +605,8 @@ export default function ProcessWizardScreen({ route, navigation }) {
           null;
         saveLocalRecentProcessed([
           {
+            id: sessionHistoryIdRef.current,
+            sessionId: sessionHistoryIdRef.current,
             url: allBatchUrls[0],
             images: allBatchUrls,
             image_count: allBatchUrls.length,
@@ -639,6 +657,8 @@ export default function ProcessWizardScreen({ route, navigation }) {
       if (processedAsset.remoteUrl || processedAsset.uri) {
         saveLocalRecentProcessed([
           {
+            id: sessionHistoryIdRef.current,
+            sessionId: sessionHistoryIdRef.current,
             url: processedAsset.remoteUrl || processedAsset.uri,
             images: [processedAsset.remoteUrl || processedAsset.uri],
             image_count: 1,
@@ -699,6 +719,8 @@ export default function ProcessWizardScreen({ route, navigation }) {
           null;
         saveLocalRecentProcessed([
           {
+            id: sessionHistoryIdRef.current,
+            sessionId: sessionHistoryIdRef.current,
             url: allBatchUrls[0],
             images: allBatchUrls,
             image_count: allBatchUrls.length,
@@ -2259,13 +2281,22 @@ export default function ProcessWizardScreen({ route, navigation }) {
                 {selectedOutputItems.length}{' '}
                 {selectedOutputItems.length === 1 ? 'Image' : 'Images'} Selected
               </Text>
-              <PillButton
-                label="Add to Product Master"
-                icon="add-circle-outline"
-                variant="soft"
-                compact
-                onPress={openAddToProductModal}
-              />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <PillButton
+                  label="Go to Processing Again"
+                  icon="refresh-outline"
+                  variant="outline"
+                  compact
+                  onPress={goToProcessingAgain}
+                />
+                <PillButton
+                  label="Add to Product Master"
+                  icon="add-circle-outline"
+                  variant="soft"
+                  compact
+                  onPress={openAddToProductModal}
+                />
+              </View>
             </View>
             <View style={styles.finalBottomRow}>
               <View style={styles.finalQuickIcons}>

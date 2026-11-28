@@ -1,11 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Platform, StyleSheet, Text, View } from 'react-native';
+import {
+  Image,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/auth';
 import { AuthStack, MainShell } from './src/navigation';
-import { COLORS, FONT_FAMILY, RADII, SHADOWS } from './src/theme';
+import { COLORS, FONT_FAMILY } from './src/theme';
 
 const RCD_LOGO = require('./assets/applogo.png');
 
@@ -31,21 +38,57 @@ function resolveLogoWebHref() {
 }
 
 function WelcomeSplashScreen() {
+  const { width, height } = useWindowDimensions();
+  const isLaptop = width >= 768;
+  const logoSize = isLaptop
+    ? Math.min(280, Math.round(Math.min(width, height) * 0.36))
+    : Math.min(220, Math.round(width * 0.52));
+
+  const webBgGradient =
+    Platform.OS === 'web'
+      ? {
+          backgroundImage:
+            'linear-gradient(160deg, #FFFFFF 0%, #EEF7F0 52%, #E2F2E6 100%)',
+        }
+      : null;
+
   return (
-    <View style={styles.splashRoot}>
-      <View style={styles.splashCard}>
-        <View style={styles.splashLogoWrap}>
-          <Image
-            source={RCD_LOGO}
-            style={styles.splashLogo}
-            resizeMode="contain"
-          />
-        </View>
-        <Text style={styles.splashBrand}>RCD GROUP</Text>
-        <Text style={styles.splashWelcome}>
+    <View style={[styles.splashRoot, webBgGradient, { width, height }]}>
+      <View style={styles.splashCenterContent}>
+        <Image
+          source={RCD_LOGO}
+          style={{
+            width: logoSize,
+            height: logoSize,
+            marginBottom: isLaptop ? 28 : 22,
+          }}
+          resizeMode="contain"
+        />
+        <Text
+          style={[
+            styles.splashBrand,
+            { fontSize: isLaptop ? 16 : 14, marginBottom: isLaptop ? 12 : 8 },
+          ]}
+        >
+          RCD GROUP
+        </Text>
+        <Text
+          style={[
+            styles.splashWelcome,
+            {
+              fontSize: isLaptop ? 36 : 26,
+              lineHeight: isLaptop ? 46 : 34,
+            },
+          ]}
+        >
           Welcome to Image Processing System
         </Text>
-        <Text style={styles.splashSub}>
+        <Text
+          style={[
+            styles.splashSub,
+            { fontSize: isLaptop ? 16 : 14, marginTop: isLaptop ? 12 : 8 },
+          ]}
+        >
           Catalog Management & Studio Background Processing
         </Text>
       </View>
@@ -90,7 +133,7 @@ export default function App() {
   }, []);
 
   return (
-    <SafeAreaProvider style={{ backgroundColor: COLORS.bg }}>
+    <SafeAreaProvider style={{ backgroundColor: '#FFFFFF' }}>
       <AuthProvider>
         <NavigationContainer theme={NAV_THEME}>
           <StatusBar style="dark" />
@@ -104,61 +147,36 @@ export default function App() {
 const styles = StyleSheet.create({
   splashRoot: {
     flex: 1,
-    backgroundColor: COLORS.bg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  splashCard: {
     width: '100%',
-    maxWidth: 420,
+    height: '100%',
     backgroundColor: '#FFFFFF',
-    borderRadius: RADII.xl,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingVertical: 38,
-    paddingHorizontal: 28,
-    alignItems: 'center',
-    ...SHADOWS.floating,
-  },
-  splashLogoWrap: {
-    width: 128,
-    height: 128,
-    borderRadius: 28,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 10,
-    marginBottom: 18,
-    ...SHADOWS.soft,
+    paddingHorizontal: 24,
+    paddingVertical: 32,
   },
-  splashLogo: {
-    width: 104,
-    height: 104,
+  splashCenterContent: {
+    width: '100%',
+    maxWidth: 960,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   splashBrand: {
-    fontSize: 13,
     fontWeight: '800',
     color: COLORS.primaryText,
-    letterSpacing: 1.4,
-    marginBottom: 8,
+    letterSpacing: 2,
+    textAlign: 'center',
     fontFamily: FONT_FAMILY,
   },
   splashWelcome: {
-    fontSize: 21,
     fontWeight: '800',
     color: COLORS.textDark,
     textAlign: 'center',
-    lineHeight: 28,
     fontFamily: FONT_FAMILY,
   },
   splashSub: {
-    fontSize: 13,
     color: COLORS.textMuted,
     textAlign: 'center',
-    marginTop: 8,
     fontFamily: FONT_FAMILY,
   },
 });

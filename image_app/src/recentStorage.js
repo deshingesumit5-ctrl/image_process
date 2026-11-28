@@ -144,6 +144,7 @@ export async function saveLocalRecentProcessed(entries = []) {
           id:
             item.id ||
             `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          sessionId: item.sessionId || null,
           url: primaryUrl,
           images: imgs.length ? imgs : [primaryUrl].filter(Boolean),
           image_count: item.image_count || imgs.length || 1,
@@ -153,7 +154,36 @@ export async function saveLocalRecentProcessed(entries = []) {
       });
     if (!valid.length) return;
     const existing = await loadLocalRecentProcessed();
-    const merged = [...valid, ...existing].slice(0, MAX_RECENT_ITEMS);
+
+    const newIds = new Set(valid.map((v) => String(v.id)).filter(Boolean));
+    const newSessions = new Set(
+      valid.map((v) => v.sessionId).filter(Boolean)
+    );
+    const newUrls = new Set(
+      valid.flatMap((v) => [v.url, ...(v.images || [])]).filter(Boolean)
+    );
+    const newNames = new Set(
+      [...newUrls].map(urlBasename).filter((n) => n && n.length > 5)
+    );
+
+    const filteredExisting = existing.filter((entry) => {
+      if (entry?.id && newIds.has(String(entry.id))) return false;
+      if (entry?.sessionId && newSessions.has(entry.sessionId)) return false;
+      const entryUrls = [
+        entry?.url,
+        ...(Array.isArray(entry?.images) ? entry.images : []),
+      ]
+        .map((u) => resolveMediaUrl(u))
+        .filter(Boolean);
+      for (const u of entryUrls) {
+        if (newUrls.has(u)) return false;
+        const b = urlBasename(u);
+        if (b && newNames.has(b)) return false;
+      }
+      return true;
+    });
+
+    const merged = [...valid, ...filteredExisting].slice(0, MAX_RECENT_ITEMS);
     await AsyncStorage.setItem(RECENT_PROCESSED_KEY, JSON.stringify(merged));
   } catch {
     // Ignore storage quota errors
@@ -407,26 +437,57 @@ export function mergeRecentProcessingRows(
     : anyProductImages;
   const usedLocalIndices = new Set();
 
-  if (!cleanBackendRows.length && cleanLocalRows.length) {
-    return cleanLocalRows
-      .map((entry, idx) => {
-        const imgs = (
-          Array.isArray(entry.images) && entry.images.length
-            ? entry.images
-            : [entry.url]
-        )
-          .map((u) => resolveMediaUrl(u))
-          .filter(Boolean);
-        return {
-          id: entry.id || `local-${idx}`,
-          image_count: imgs.length || entry.image_count || 1,
-          processed_at: entry.processed_at,
-          thumbnail_url: imgs[0] || resolveMediaUrl(entry.url),
-          images: imgs,
-          product: entry.product || null,
-        };
-      })
-      .filter((r) => !isRowDeleted(r, deleted));
+  if (cleanLocalRows.length) {
+    // Local history stores the exact processed image URLs, product, and timestamp
+    // for each completed processing session without duplicating onto old backend logs.
+    const seenKeys = new Set();
+    const resultRows = [];
+    cleanLocalRows.forEach((entry, idx) => {
+      const imgs = (
+        Array.isArray(entry.images) && entry.images.length
+          ? entry.images
+          : [entry.url]
+      )
+        .map((u) => resolveMediaUrl(u))
+        .filter(Boolean);
+      const thumb = imgs[0] || resolveMediaUrl(entry.url);
+      const base = urlBasename(thumb) || thumb || `idx-${idx}`;
+      if (seenKeys.has(base)) return;
+      seenKeys.add(base);
+
+      // Attach matching backend row ID if processed within 3 minutes so backend delete works
+      const locTime = entry.processed_at
+        ? new Date(entry.processed_at).getTime()
+        : NaN;
+      let matchedBackendId = null;
+      for (let bIdx = 0; bIdx < cleanBackendRows.length; bIdx += 1) {
+        if (usedLocalIndices.has(bIdx)) continue;
+        const bRow = cleanBackendRows[bIdx];
+        const bTime = bRow?.processed_at
+          ? new Date(bRow.processed_at).getTime()
+          : NaN;
+        if (
+          !Number.isNaN(locTime) &&
+          !Number.isNaN(bTime) &&
+          Math.abs(locTime - bTime) < 180000
+        ) {
+          usedLocalIndices.add(bIdx);
+          matchedBackendId = bRow.id;
+          break;
+        }
+      }
+
+      resultRows.push({
+        id: matchedBackendId || entry.id || `local-${idx}`,
+        image_count: imgs.length || entry.image_count || 1,
+        processed_at: entry.processed_at,
+        thumbnail_url: thumb,
+        images: imgs,
+        product: entry.product || null,
+      });
+    });
+
+    return resultRows.filter((r) => !isRowDeleted(r, deleted));
   }
 
   let poolCursor = 0;
@@ -489,8 +550,8 @@ export function mergeRecentProcessingRows(
         }
       }
 
-      if (!resolvedUrl && fallbackPool.length) {
-        const pick = fallbackPool[poolCursor % fallbackPool.length];
+      if (!resolvedUrl && poolCursor < fallbackPool.length) {
+        const pick = fallbackPool[poolCursor];
         poolCursor += 1;
         resolvedUrl = pick.url;
         if (!resolvedImages.length && Array.isArray(pick.images)) {
@@ -513,5 +574,14 @@ export function mergeRecentProcessingRows(
         product,
       };
     })
-    .filter((r) => !isRowDeleted(r, deleted));
+    .filter((r) => Boolean(r.thumbnail_url) && !isRowDeleted(r, deleted))
+    .filter((r, idx, arr) => {
+      const base = urlBasename(r.thumbnail_url) || r.thumbnail_url;
+      return (
+        arr.findIndex(
+          (other) =>
+            (urlBasename(other.thumbnail_url) || other.thumbnail_url) === base
+        ) === idx
+      );
+    });
 }
