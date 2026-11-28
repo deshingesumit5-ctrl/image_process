@@ -100,15 +100,24 @@ export default function AppHeader({
               </View>
             </Pressable>
           ) : (
-            <View style={styles.titleBlock}>
-              <Text style={styles.screenTitle} numberOfLines={1}>
-                {title}
-              </Text>
-              {subtitle ? (
-                <Text style={styles.screenSub} numberOfLines={1}>
-                  {subtitle}
+            <View style={styles.brandRow}>
+              <Pressable onPress={() => goTab('Home')}>
+                <Image
+                  source={require('../../assets/applogo.png')}
+                  style={styles.logoImg}
+                  resizeMode="contain"
+                />
+              </Pressable>
+              <View style={styles.titleBlock}>
+                <Text style={styles.screenTitle} numberOfLines={1}>
+                  {title}
                 </Text>
-              ) : null}
+                {subtitle ? (
+                  <Text style={styles.screenSub} numberOfLines={1}>
+                    {subtitle}
+                  </Text>
+                ) : null}
+              </View>
             </View>
           )}
         </View>

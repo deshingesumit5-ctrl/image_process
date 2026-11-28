@@ -48,6 +48,7 @@ class CatalogController extends Controller
                     $inner->where('name', 'like', "%{$term}%")
                         ->orWhere('design_number', 'like', "%{$term}%")
                         ->orWhere('barcode', 'like', "%{$term}%")
+                        ->when(Product::hasProductCodeColumn(), fn ($c) => $c->orWhere('product_code', 'like', "%{$term}%"))
                         ->orWhereHas('sizes', fn ($s) => $s->where('size', 'like', "%{$term}%"));
                 });
             })
@@ -73,6 +74,12 @@ class CatalogController extends Controller
                 $request->merge(['sizes' => $decoded]);
             }
         }
+        if (is_string($request->input('colors'))) {
+            $decodedColors = json_decode($request->input('colors'), true);
+            if (is_array($decodedColors)) {
+                $request->merge(['colors' => $decodedColors]);
+            }
+        }
 
         $request->merge([
             'status' => $request->has('status') ? $request->boolean('status') : true,
@@ -82,9 +89,12 @@ class CatalogController extends Controller
         $data = $request->validate([
             'category_id' => ['required', 'exists:categories,id'],
             'sub_category_id' => ['required', 'exists:sub_categories,id'],
+            'product_code' => ['nullable', 'string', 'max:80'],
             'name' => ['required', 'string', 'max:160'],
             'design_number' => ['nullable', 'string', 'max:80'],
-            'colour' => ['nullable', 'string', 'max:120'],
+            'colour' => ['nullable', 'string', 'max:255'],
+            'colors' => ['nullable', 'array'],
+            'colors.*' => ['nullable', 'string', 'max:80'],
             'barcode' => ['nullable', 'string', 'max:80'],
             'display_order' => ['nullable', 'integer', 'min:1'],
             'status' => ['nullable', 'boolean'],
@@ -97,19 +107,42 @@ class CatalogController extends Controller
             'images.*' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,gif,bmp,avif,heic,heif,tif,tiff', 'max:20480'],
         ]);
 
-        $product = DB::transaction(function () use ($data, $request, $processor) {
-            $product = Product::create([
+        $cleanColors = [];
+        if (! empty($data['colors']) && is_array($data['colors'])) {
+            foreach ($data['colors'] as $c) {
+                $trimmed = trim((string) $c);
+                if ($trimmed !== '') {
+                    $cleanColors[] = $trimmed;
+                }
+            }
+        }
+        if (empty($cleanColors) && ! empty($data['colour'])) {
+            $cleanColors = array_filter(array_map('trim', preg_split('/[,|\/]+/', (string) $data['colour'])));
+        }
+        $colourValue = ! empty($cleanColors)
+            ? substr(implode(', ', array_values(array_unique($cleanColors))), 0, 120)
+            : ($data['colour'] ?? null);
+
+        $uniqueCode = Product::generateUniqueProductCode($data['product_code'] ?? null);
+
+        $product = DB::transaction(function () use ($data, $request, $processor, $colourValue, $uniqueCode) {
+            $attrs = [
                 'category_id' => $data['category_id'],
                 'sub_category_id' => $data['sub_category_id'],
                 'name' => $data['name'],
-                'design_number' => $data['design_number'] ?? null,
-                'colour' => $data['colour'] ?? null,
+                'design_number' => ! empty($data['design_number']) ? $data['design_number'] : $uniqueCode,
+                'colour' => $colourValue,
                 'barcode' => $data['barcode'] ?? null,
                 'display_order' => $data['display_order'] ?? 1,
                 'status' => $request->boolean('status'),
                 'keep_original' => $request->boolean('keep_original'),
                 'orientation' => $data['orientation'],
-            ]);
+            ];
+            if (Product::hasProductCodeColumn()) {
+                $attrs['product_code'] = $uniqueCode;
+            }
+
+            $product = Product::create($attrs);
 
             foreach ($request->input('sizes', []) as $row) {
                 $size = trim((string) ($row['size'] ?? ''));
@@ -124,7 +157,11 @@ class CatalogController extends Controller
             }
 
             if ($request->hasFile('images')) {
-                foreach ($request->file('images') as $file) {
+                $uploadedFiles = $request->file('images');
+                if (! is_array($uploadedFiles)) {
+                    $uploadedFiles = [$uploadedFiles];
+                }
+                foreach ($uploadedFiles as $file) {
                     if (! $file) {
                         continue;
                     }
@@ -152,9 +189,11 @@ class CatalogController extends Controller
     {
         return [
             'id' => $product->id,
+            'product_code' => $product->resolvedProductCode(),
             'name' => $product->name,
             'design_number' => $product->design_number,
             'colour' => $product->colour,
+            'colors' => $product->colorsList(),
             'barcode' => $product->barcode,
             'display_order' => $product->display_order,
             'orientation' => $product->orientation,

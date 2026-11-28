@@ -24,10 +24,15 @@ function groupText(p) {
 function buildRows(p) {
   const sizes = Array.isArray(p.sizes) ? p.sizes : [];
   const sizeNames = sizes.map((s) => s.size ?? s.name).filter(Boolean);
+  const colors =
+    Array.isArray(p.colors) && p.colors.length
+      ? p.colors.join(', ')
+      : p.colour ?? p.color;
   return [
     ['Company Name', COMPANY_NAME],
+    ['Product Code', p.product_code],
     ['Design Number', p.design_number],
-    ['Colour', p.colour ?? p.color],
+    ['Available Colors', colors],
     ['Size', sizeNames.join(' | ')],
     ['Rate', rateText(sizes)],
     ['Group', groupText(p)],
@@ -37,10 +42,21 @@ function buildRows(p) {
 function buildCombinedRows(products) {
   const list = (products || []).filter(Boolean);
   const allSizes = list.flatMap((p) => (Array.isArray(p.sizes) ? p.sizes : []));
+  const allColors = uniq(
+    list.flatMap((p) =>
+      Array.isArray(p.colors) && p.colors.length
+        ? p.colors
+        : String(p.colour ?? p.color ?? '')
+            .split(/[,|/]/)
+            .map((c) => c.trim())
+            .filter(Boolean)
+    )
+  );
   return [
     ['Company Name', COMPANY_NAME],
+    ['Product Code', uniq(list.map((p) => p.product_code)).join(' / ')],
     ['Design Number', uniq(list.map((p) => p.design_number)).join(' / ')],
-    ['Colour', uniq(list.map((p) => p.colour ?? p.color)).join(' / ')],
+    ['Available Colors', allColors.join(' / ')],
     ['Size', uniq(allSizes.map((s) => s.size ?? s.name)).join(' | ')],
     ['Rate', rateText(allSizes)],
     ['Group', uniq(list.map(groupText)).join(', ')],

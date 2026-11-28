@@ -5,17 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Login · Image Process</title>
+    <link rel="icon" type="image/png" href="{{ asset('rcd-logo.png') }}?v=rcd">
+    <link rel="shortcut icon" type="image/png" href="{{ asset('rcd-logo.png') }}?v=rcd">
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="flex min-h-screen items-center justify-center bg-[#0b0f1a]">
 <div class="w-full max-w-md rounded-2xl bg-[#111726] p-8 shadow-2xl border border-white/5">
 
     <!-- Icon circle -->
-    <div class="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-900/40">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="8" r="4"/>
-            <path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>
-        </svg>
+    <div class="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-white p-1.5 shadow">
+        <img src="{{ asset('rcd-logo.png') }}" alt="RCD Group" class="h-full w-full object-contain">
     </div>
 
     <h1 class="mb-1 text-center text-2xl font-semibold text-white">Image Process Admin Panel</h1>

@@ -17,6 +17,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { api, fetchAllProducts, resolveMediaUrl } from '../api';
 import { useAuth } from '../auth';
 import {
+  loadDeletedRecentProcessed,
   loadLocalRecentProcessed,
   mergeRecentProcessingRows,
   removeLocalRecentProcessed,
@@ -63,6 +64,8 @@ export default function ProcessHomeScreen({ navigation }) {
   const [recent, setRecent] = useState([]);
   const [imgErrors, setImgErrors] = useState({});
   const [selectedItem, setSelectedItem] = useState(null);
+  const [selectedRecentMap, setSelectedRecentMap] = useState({});
+  const [deleteConfirmItem, setDeleteConfirmItem] = useState(null);
   const [productModalTarget, setProductModalTarget] = useState(null);
   const [fullScreenItem, setFullScreenItem] = useState(null);
   const [actionBusy, setActionBusy] = useState(null); // 'share' | 'download' | null
@@ -80,18 +83,28 @@ export default function ProcessHomeScreen({ navigation }) {
     useCallback(() => {
       let active = true;
       (async () => {
-        const [recentRes, localRes, prodRes] = await Promise.allSettled([
-          api.recentProcess(token),
-          loadLocalRecentProcessed(),
-          fetchAllProducts(token),
-        ]);
+        const [recentRes, localRes, prodRes, deletedRes] =
+          await Promise.allSettled([
+            api.recentProcess(token),
+            loadLocalRecentProcessed(),
+            fetchAllProducts(token),
+            loadDeletedRecentProcessed(),
+          ]);
         if (!active) return;
         const backendRows =
           recentRes.status === 'fulfilled' ? recentRes.value?.data || [] : [];
-        const localRows = localRes.status === 'fulfilled' ? localRes.value || [] : [];
-        const products = prodRes.status === 'fulfilled' ? prodRes.value || [] : [];
+        const localRows =
+          localRes.status === 'fulfilled' ? localRes.value || [] : [];
+        const products =
+          prodRes.status === 'fulfilled' ? prodRes.value || [] : [];
+        const deleted =
+          deletedRes.status === 'fulfilled'
+            ? deletedRes.value
+            : { ids: [], urls: [], names: [], times: [] };
         setImgErrors({});
-        setRecent(mergeRecentProcessingRows(backendRows, localRows, products));
+        setRecent(
+          mergeRecentProcessingRows(backendRows, localRows, products, deleted)
+        );
       })();
       return () => {
         active = false;
@@ -264,7 +277,8 @@ export default function ProcessHomeScreen({ navigation }) {
         })
       );
       setSelectedItem(null);
-      showToast('Processed image deleted.');
+      setDeleteConfirmItem(null);
+      showToast('Processed image permanently deleted.');
     } catch (e) {
       showToast(e?.message || 'Could not delete processed image.', 'error');
     } finally {
@@ -274,28 +288,48 @@ export default function ProcessHomeScreen({ navigation }) {
 
   const confirmDeleteRecent = (item) => {
     if (!item || actionBusy) return;
-    if (Platform.OS === 'web') {
-      if (
-        typeof window !== 'undefined' &&
-        window.confirm('Do you want to delete this image?')
-      ) {
-        executeDeleteRecent(item);
-      }
+    setSelectedItem(null);
+    setDeleteConfirmItem(item);
+  };
+
+  const toggleSelectRecentRow = (rowKey) => {
+    setSelectedRecentMap((prev) => ({
+      ...prev,
+      [rowKey]: !prev[rowKey],
+    }));
+  };
+
+  const selectedRecentRows = recent.filter((row, idx) => {
+    const key = `${row.id ?? 'recent'}-${idx}`;
+    return Boolean(selectedRecentMap[key]);
+  });
+
+  const handleBulkAddSelectedToProductMaster = () => {
+    if (!selectedRecentRows.length) return;
+    const rawUris = [
+      ...new Set(
+        selectedRecentRows
+          .flatMap((it) =>
+            Array.isArray(it?.images) && it.images.length
+              ? it.images
+              : [it?.thumbnail_url]
+          )
+          .map((u) => resolveMediaUrl(u))
+          .filter(Boolean)
+      ),
+    ];
+    if (!rawUris.length) {
+      showToast('No processed image available to add.', 'error');
       return;
     }
-    Alert.alert(
-      'Delete Image',
-      'Do you want to delete this image?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => executeDeleteRecent(item),
-        },
-      ],
-      { cancelable: true }
-    );
+    const firstLinked =
+      selectedRecentRows.find((r) => r?.product)?.product || null;
+    setProductModalTarget({
+      item: selectedRecentRows[0],
+      items: selectedRecentRows,
+      rawUris,
+      initialProduct: firstLinked,
+    });
   };
 
   const webHeroGrad =
@@ -324,26 +358,36 @@ export default function ProcessHomeScreen({ navigation }) {
   };
 
   const handleProductAdded = async (createdProduct) => {
-    const targetItem = productModalTarget?.item;
-    if (createdProduct && typeof createdProduct === 'object' && targetItem) {
-      await updateLocalRecentProduct(targetItem, createdProduct);
+    const targetItems = productModalTarget?.items?.length
+      ? productModalTarget.items
+      : productModalTarget?.item
+        ? [productModalTarget.item]
+        : [];
+    if (createdProduct && typeof createdProduct === 'object' && targetItems.length) {
+      for (const tItem of targetItems) {
+        await updateLocalRecentProduct(tItem, createdProduct);
+      }
+      const targetIds = new Set(
+        targetItems
+          .map((t) => (t?.id !== undefined && t?.id !== null ? String(t.id) : null))
+          .filter(Boolean)
+      );
       setRecent((prev) =>
         prev.map((row) => {
-          if (row === targetItem) {
+          if (targetItems.includes(row)) {
             return { ...row, product: createdProduct };
           }
           if (
-            targetItem.id !== undefined &&
-            targetItem.id !== null &&
             row.id !== undefined &&
             row.id !== null &&
-            String(row.id) === String(targetItem.id)
+            targetIds.has(String(row.id))
           ) {
             return { ...row, product: createdProduct };
           }
           return row;
         })
       );
+      setSelectedRecentMap({});
     }
     showToast('Product added to Product Master.');
   };
@@ -416,7 +460,46 @@ export default function ProcessHomeScreen({ navigation }) {
           </Pressable>
         </View>
 
-        <Text style={styles.sectionTitle}>Recent Processing</Text>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>
+            Recent Processing
+          </Text>
+          {selectedRecentRows.length > 0 ? (
+            <Pressable
+              onPress={handleBulkAddSelectedToProductMaster}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                backgroundColor: COLORS.primary,
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderRadius: RADII.pill,
+              }}
+            >
+              <Ionicons name="add-circle-outline" size={16} color="#FFFFFF" />
+              <Text
+                style={{
+                  color: '#FFFFFF',
+                  fontSize: 12,
+                  fontWeight: '700',
+                  fontFamily: FONT_FAMILY,
+                }}
+              >
+                Add {selectedRecentRows.length} Selected to Product Master
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
         {recent.length === 0 ? (
           <EmptyState
             icon="time-outline"
@@ -427,6 +510,7 @@ export default function ProcessHomeScreen({ navigation }) {
           <View style={styles.recentList}>
             {recent.map((row, index) => {
               const rowKey = `${row.id ?? 'recent'}-${index}`;
+              const isRowChecked = Boolean(selectedRecentMap[rowKey]);
               const thumbUri = resolveMediaUrl(
                 row.thumbnail_url || row.images?.[0]
               );
@@ -442,6 +526,31 @@ export default function ProcessHomeScreen({ navigation }) {
                   style={({ pressed }) => [pressed && { opacity: 0.88 }]}
                 >
                   <Card style={styles.recentCard}>
+                    <Pressable
+                      onPress={(e) => {
+                        e?.stopPropagation?.();
+                        toggleSelectRecentRow(rowKey);
+                      }}
+                      hitSlop={8}
+                      style={{
+                        width: 22,
+                        height: 22,
+                        borderRadius: 6,
+                        borderWidth: 1.5,
+                        borderColor: isRowChecked
+                          ? COLORS.primary
+                          : COLORS.borderStrong,
+                        backgroundColor: isRowChecked
+                          ? COLORS.primary
+                          : '#FFFFFF',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {isRowChecked ? (
+                        <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                      ) : null}
+                    </Pressable>
                     <View style={styles.recentThumbWrap}>
                       {showThumb ? (
                         <Image
@@ -732,6 +841,73 @@ export default function ProcessHomeScreen({ navigation }) {
         </Pressable>
       </Modal>
 
+      {/* Square Delete Confirmation Banner Modal */}
+      <Modal
+        visible={Boolean(deleteConfirmItem)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !actionBusy && setDeleteConfirmItem(null)}
+      >
+        <Pressable
+          style={styles.modalOverlay}
+          onPress={() => !actionBusy && setDeleteConfirmItem(null)}
+        >
+          <Pressable
+            style={styles.squareConfirmBanner}
+            onPress={(e) => e?.stopPropagation?.()}
+          >
+            <View style={styles.squareConfirmIconWrap}>
+              <Ionicons name="trash-outline" size={28} color={COLORS.danger} />
+            </View>
+            <Text style={styles.squareConfirmTitle}>Delete Image?</Text>
+            <Text style={styles.squareConfirmMsg}>
+              Are you sure you want to permanently delete this processed image
+              from history?
+            </Text>
+            {resolveMediaUrl(
+              deleteConfirmItem?.thumbnail_url || deleteConfirmItem?.images?.[0]
+            ) ? (
+              <Image
+                source={{
+                  uri: resolveMediaUrl(
+                    deleteConfirmItem?.thumbnail_url ||
+                      deleteConfirmItem?.images?.[0]
+                  ),
+                }}
+                style={styles.squareConfirmThumb}
+                resizeMode="cover"
+              />
+            ) : null}
+            <View style={styles.squareConfirmBtnRow}>
+              <Pressable
+                disabled={actionBusy === 'delete'}
+                onPress={() => setDeleteConfirmItem(null)}
+                style={({ pressed }) => [
+                  styles.squareConfirmNoBtn,
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                <Text style={styles.squareConfirmNoText}>No</Text>
+              </Pressable>
+              <Pressable
+                disabled={actionBusy === 'delete'}
+                onPress={() => executeDeleteRecent(deleteConfirmItem)}
+                style={({ pressed }) => [
+                  styles.squareConfirmYesBtn,
+                  pressed && { opacity: 0.9 },
+                ]}
+              >
+                {actionBusy === 'delete' ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.squareConfirmYesText}>Yes, Delete</Text>
+                )}
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* Add to Product Master Modal */}
       <AddToProductModal
         visible={Boolean(productModalTarget)}
@@ -741,7 +917,11 @@ export default function ProcessHomeScreen({ navigation }) {
           key: String(idx),
           uri,
         }))}
-        initialProduct={productModalTarget?.item?.product || null}
+        initialProduct={
+          productModalTarget?.initialProduct ||
+          productModalTarget?.item?.product ||
+          null
+        }
         onSuccess={handleProductAdded}
       />
 
@@ -1016,5 +1196,88 @@ const styles = StyleSheet.create({
     left: -9999,
     top: 0,
     backgroundColor: '#FFFFFF',
+  },
+  squareConfirmBanner: {
+    width: 310,
+    minHeight: 310,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 24,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    ...SHADOWS.floating,
+  },
+  squareConfirmIconWrap: {
+    width: 58,
+    height: 58,
+    borderRadius: 18,
+    backgroundColor: COLORS.dangerSoft,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  squareConfirmTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.textDark,
+    textAlign: 'center',
+    fontFamily: FONT_FAMILY,
+  },
+  squareConfirmMsg: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    lineHeight: 19,
+    marginTop: 6,
+    marginBottom: 10,
+    fontFamily: FONT_FAMILY,
+  },
+  squareConfirmThumb: {
+    width: 72,
+    height: 72,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 14,
+  },
+  squareConfirmBtnRow: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
+    marginTop: 4,
+  },
+  squareConfirmNoBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  squareConfirmNoText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textDark,
+    fontFamily: FONT_FAMILY,
+  },
+  squareConfirmYesBtn: {
+    flex: 1.2,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: COLORS.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  squareConfirmYesText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    fontFamily: FONT_FAMILY,
   },
 });

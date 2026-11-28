@@ -108,12 +108,14 @@ export default function ProductsScreen({ route, navigation }) {
                 key={p.id}
                 name={p.name}
                 designNumber={p.design_number}
+                productCode={p.product_code}
+                imageCount={(p.images || []).length}
                 imageUrl={p.images?.[0]?.url}
                 selected={Boolean(selected[p.id])}
                 width={cardWidth}
                 onPress={() => toggle(p.id)}
-                onLongPress={() => navigation.navigate('ProductDetail', { id: p.id })}
-                onDetailPress={() => navigation.navigate('ProductDetail', { id: p.id })}
+                onLongPress={() => navigation.navigate('ProductDetail', { id: p.id, product: p })}
+                onDetailPress={() => navigation.navigate('ProductDetail', { id: p.id, product: p })}
               />
             ))}
           </View>

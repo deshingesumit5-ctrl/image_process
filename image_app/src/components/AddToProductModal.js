@@ -14,15 +14,31 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import {
   fetchAllCategories,
+  fetchAllProducts,
   fetchAllSubCategories,
   resolveMediaUrl,
   api,
 } from '../api';
+import { saveLocalProductMeta } from '../recentStorage';
 import { appendImageFile, persistLocalImage } from '../share';
 import { PillButton } from './ui';
 import { COLORS, FONT_FAMILY, RADII, SHADOWS } from '../theme';
+
+function generateUniqueProductCode(existingCodesSet = new Set()) {
+  let seq = existingCodesSet.size + 1;
+  while (seq < 99999) {
+    const candidate = `PRD-${String(seq).padStart(4, '0')}`;
+    if (!existingCodesSet.has(candidate.toUpperCase())) {
+      return candidate;
+    }
+    seq += 1;
+  }
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return `PRD-${Date.now().toString().slice(-4)}-${rand}`;
+}
 
 export default function AddToProductModal({
   visible,
@@ -53,9 +69,12 @@ export default function AddToProductModal({
   const [pmSubCategoryOpen, setPmSubCategoryOpen] = useState(false);
   const [pmCategoryId, setPmCategoryId] = useState(null);
   const [pmSubCategoryId, setPmSubCategoryId] = useState(null);
+  const [pmProductCode, setPmProductCode] = useState('');
+  const [pmExistingCodes, setPmExistingCodes] = useState(() => new Set());
   const [pmName, setPmName] = useState('');
   const [pmDesignNumber, setPmDesignNumber] = useState('');
-  const [pmColour, setPmColour] = useState('');
+  const [pmColors, setPmColors] = useState(['']);
+  const [pmExtraImages, setPmExtraImages] = useState([]);
   const [pmBarcode, setPmBarcode] = useState('');
   const [pmDisplayOrder, setPmDisplayOrder] = useState('1');
   const [pmKeepOriginal, setPmKeepOriginal] = useState(false);
@@ -124,7 +143,14 @@ export default function AddToProductModal({
     setPmSubCategoryOpen(false);
     setPmName('');
     setPmDesignNumber(initialProduct?.design_number || '');
-    setPmColour('');
+    const initColors = Array.isArray(initialProduct?.colors) && initialProduct.colors.length
+      ? initialProduct.colors
+      : String(initialProduct?.colour || '')
+          .split(/[,|/]/)
+          .map((c) => c.trim())
+          .filter(Boolean);
+    setPmColors(initColors.length ? initColors : ['']);
+    setPmExtraImages([]);
     setPmBarcode('');
     setPmDisplayOrder('1');
     setPmKeepOriginal(false);
@@ -136,8 +162,21 @@ export default function AddToProductModal({
     (async () => {
       setPmLoadingCats(true);
       try {
-        const cats = await fetchAllCategories(token);
+        const [cats, allProds] = await Promise.all([
+          fetchAllCategories(token),
+          fetchAllProducts(token).catch(() => []),
+        ]);
         if (!active) return;
+        const usedCodes = new Set();
+        (allProds || []).forEach((p, idx) => {
+          if (p?.product_code) usedCodes.add(String(p.product_code).toUpperCase());
+          if (p?.design_number) usedCodes.add(String(p.design_number).toUpperCase());
+          if (p?.barcode) usedCodes.add(String(p.barcode).toUpperCase());
+          usedCodes.add(`PRD-${String(p?.id || idx + 1).padStart(4, '0')}`);
+        });
+        setPmExistingCodes(usedCodes);
+        setPmProductCode(generateUniqueProductCode(usedCodes));
+
         setPmCategories(cats);
         const linkedCatId =
           initialProduct?.category?.id || initialProduct?.category_id;
@@ -151,6 +190,7 @@ export default function AddToProductModal({
         await loadSubCategoriesForModal(initialCatId, linkedSubId);
       } catch {
         if (!active) return;
+        setPmProductCode(generateUniqueProductCode(new Set()));
         setPmCategories([]);
         setPmCategoryId(null);
         setPmSubCategories([]);
@@ -204,6 +244,51 @@ export default function AddToProductModal({
     });
   };
 
+  const addPmColorRow = () => {
+    setPmColors((prev) => [...prev, '']);
+  };
+
+  const updatePmColorRow = (idx, value) => {
+    setPmColors((prev) => prev.map((c, i) => (i === idx ? value : c)));
+  };
+
+  const removePmColorRow = (idx) => {
+    setPmColors((prev) => {
+      if (prev.length <= 1) return [''];
+      return prev.filter((_, i) => i !== idx);
+    });
+  };
+
+  const regenerateProductCode = () => {
+    const nextSet = new Set(pmExistingCodes);
+    if (pmProductCode) nextSet.add(pmProductCode.toUpperCase());
+    const nextCode = generateUniqueProductCode(nextSet);
+    setPmExistingCodes(nextSet);
+    setPmProductCode(nextCode);
+  };
+
+  const allModalImages = [...images, ...pmExtraImages];
+
+  const pickMoreImagesForProduct = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) return;
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        allowsMultipleSelection: true,
+        quality: 1,
+        mediaTypes: ['images'],
+      });
+      if (picked.canceled || !picked.assets?.length) return;
+      const additions = picked.assets.map((a, idx) => ({
+        key: `extra-${Date.now()}-${idx}`,
+        uri: a.uri,
+      }));
+      setPmExtraImages((prev) => [...prev, ...additions]);
+    } catch {
+      // Ignore picker errors
+    }
+  };
+
   const submitAddToProduct = async () => {
     if (savingProduct) return;
     setProductError('');
@@ -223,7 +308,7 @@ export default function AddToProductModal({
       scrollRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
-    if (!images.length) {
+    if (!allModalImages.length) {
       setProductError('Select at least one processed image first.');
       scrollRef.current?.scrollTo({ y: 0, animated: true });
       return;
@@ -238,20 +323,34 @@ export default function AddToProductModal({
       return;
     }
 
+    const finalProductCode =
+      pmProductCode.trim() || generateUniqueProductCode(pmExistingCodes);
+    const cleanColors = [
+      ...new Set(pmColors.map((c) => String(c || '').trim()).filter(Boolean)),
+    ];
+    const joinedColour = cleanColors.join(', ');
+
     setSavingProduct(true);
     try {
       const form = new FormData();
       form.append('category_id', String(pmCategoryId));
       form.append('sub_category_id', String(pmSubCategoryId));
+      form.append('product_code', finalProductCode);
       form.append('name', pmName.trim());
-      if (pmDesignNumber.trim()) {
-        form.append('design_number', pmDesignNumber.trim());
-      }
-      if (pmColour.trim()) {
-        form.append('colour', pmColour.trim());
+      form.append(
+        'design_number',
+        pmDesignNumber.trim() || finalProductCode
+      );
+      if (joinedColour) {
+        form.append('colour', joinedColour);
+        cleanColors.forEach((col, cIdx) => {
+          form.append(`colors[${cIdx}]`, col);
+        });
       }
       if (pmBarcode.trim()) {
         form.append('barcode', pmBarcode.trim());
+      } else {
+        form.append('barcode', finalProductCode.replace(/[^A-Z0-9]/gi, ''));
       }
       form.append('display_order', String(parsedOrder));
       form.append('keep_original', pmKeepOriginal ? '1' : '0');
@@ -268,9 +367,11 @@ export default function AddToProductModal({
         sizeIdx += 1;
       });
 
-      for (let i = 0; i < images.length; i += 1) {
-        const item = images[i];
-        const rawUri = item?.uri || item;
+      const allResolvedUris = [];
+      for (let i = 0; i < allModalImages.length; i += 1) {
+        const item = allModalImages[i];
+        const rawUri = item?.remoteUrl || item?.uri || item;
+        allResolvedUris.push(resolveMediaUrl(rawUri));
         const uploadUri =
           Platform.OS === 'web'
             ? resolveMediaUrl(rawUri, { corsSafe: true })
@@ -279,7 +380,41 @@ export default function AddToProductModal({
       }
 
       const createdRes = await api.createProduct(token, form);
-      const createdProduct = createdRes?.data || createdRes?.product || null;
+      const rawCreated = createdRes?.data || createdRes?.product || null;
+
+      // Ensure all selected images, unique product_code, and colors are linked
+      const existingImgs = Array.isArray(rawCreated?.images)
+        ? rawCreated.images
+        : [];
+      const mergedImages =
+        existingImgs.length >= allResolvedUris.length
+          ? existingImgs
+          : allResolvedUris.map((u, idx) => ({
+              id: existingImgs[idx]?.id || `img-${Date.now()}-${idx}`,
+              url: existingImgs[idx]?.url || u,
+              original_url: existingImgs[idx]?.original_url || u,
+              is_processed: true,
+            }));
+
+      const createdProduct = rawCreated
+        ? {
+            ...rawCreated,
+            product_code: rawCreated.product_code || finalProductCode,
+            colour: rawCreated.colour || joinedColour || null,
+            colors: cleanColors,
+            images: mergedImages,
+          }
+        : null;
+
+      if (createdProduct?.id) {
+        await saveLocalProductMeta(createdProduct.id, {
+          product_code: createdProduct.product_code,
+          colour: createdProduct.colour,
+          colors: cleanColors,
+          images: mergedImages,
+        });
+      }
+
       onSuccess?.(createdProduct);
       onClose?.();
     } catch (e) {
@@ -501,6 +636,64 @@ export default function AddToProductModal({
               </View>
             ) : null}
 
+            {/* Automatic Product Code */}
+            <View>
+              <View style={[styles.rowBetween, { marginTop: 10, marginBottom: 5 }]}>
+                <Text style={[styles.pmLabel, { marginTop: 0, marginBottom: 0 }]}>
+                  PRODUCT CODE (AUTO-GENERATED)
+                </Text>
+                <Pressable
+                  onPress={regenerateProductCode}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                >
+                  <Ionicons name="refresh" size={13} color={COLORS.primaryText} />
+                  <Text style={styles.pmAddSizeText}>Generate Unique Code</Text>
+                </Pressable>
+              </View>
+              <View
+                style={[
+                  styles.pmInput,
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    backgroundColor: '#F0FDF4',
+                    borderColor: '#BBF7D0',
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontWeight: '800',
+                    color: COLORS.primaryText,
+                    fontFamily: FONT_FAMILY,
+                  }}
+                >
+                  {pmProductCode || 'PRD-0001'}
+                </Text>
+                <View
+                  style={{
+                    backgroundColor: '#DCFCE7',
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 10,
+                      fontWeight: '700',
+                      color: '#15803D',
+                      fontFamily: FONT_FAMILY,
+                    }}
+                  >
+                    Auto Unique
+                  </Text>
+                </View>
+              </View>
+            </View>
+
             {/* Product Name* */}
             <View
               onLayout={(e) => {
@@ -520,10 +713,10 @@ export default function AddToProductModal({
               />
             </View>
 
-            {/* Design Number, Colour */}
+            {/* Design Number, Barcode, Display Order */}
             <View
               onLayout={(e) => {
-                fieldOffsetsRef.current.designColor = e.nativeEvent.layout.y;
+                fieldOffsetsRef.current.barcodeOrder = e.nativeEvent.layout.y;
               }}
               style={styles.pmTwoCol}
             >
@@ -532,32 +725,12 @@ export default function AddToProductModal({
                 <TextInput
                   value={pmDesignNumber}
                   onChangeText={setPmDesignNumber}
-                  onFocus={() => scrollToY(fieldOffsetsRef.current.designColor)}
+                  onFocus={() => scrollToY(fieldOffsetsRef.current.barcodeOrder)}
                   placeholder="e.g. 92093"
                   placeholderTextColor={COLORS.textLight}
                   style={styles.pmInput}
                 />
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.pmLabel}>COLOUR</Text>
-                <TextInput
-                  value={pmColour}
-                  onChangeText={setPmColour}
-                  onFocus={() => scrollToY(fieldOffsetsRef.current.designColor)}
-                  placeholder="e.g. Mint Green"
-                  placeholderTextColor={COLORS.textLight}
-                  style={styles.pmInput}
-                />
-              </View>
-            </View>
-
-            {/* Barcode, Display Order */}
-            <View
-              onLayout={(e) => {
-                fieldOffsetsRef.current.barcodeOrder = e.nativeEvent.layout.y;
-              }}
-              style={styles.pmTwoCol}
-            >
               <View style={{ flex: 1 }}>
                 <Text style={styles.pmLabel}>BARCODE</Text>
                 <TextInput
@@ -569,8 +742,8 @@ export default function AddToProductModal({
                   style={styles.pmInput}
                 />
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.pmLabel}>DISPLAY ORDER</Text>
+              <View style={{ flex: 0.7 }}>
+                <Text style={styles.pmLabel}>ORDER</Text>
                 <TextInput
                   value={pmDisplayOrder}
                   onChangeText={setPmDisplayOrder}
@@ -580,6 +753,44 @@ export default function AddToProductModal({
                   placeholderTextColor={COLORS.textLight}
                   style={styles.pmInput}
                 />
+              </View>
+            </View>
+
+            {/* Available Colors (Multi-Color like Sizes & Rates) */}
+            <View
+              onLayout={(e) => {
+                fieldOffsetsRef.current.designColor = e.nativeEvent.layout.y;
+              }}
+            >
+              <View style={[styles.rowBetween, { marginTop: 10, marginBottom: 6 }]}>
+                <Text style={[styles.pmLabel, { marginTop: 0, marginBottom: 0 }]}>
+                  AVAILABLE COLORS
+                </Text>
+                <Pressable onPress={addPmColorRow}>
+                  <Text style={styles.pmAddSizeText}>+ Add More Color</Text>
+                </Pressable>
+              </View>
+              <View style={{ gap: 8 }}>
+                {pmColors.map((colorVal, cIdx) => (
+                  <View key={cIdx} style={styles.pmSizeRow}>
+                    <TextInput
+                      value={colorVal}
+                      onChangeText={(val) => updatePmColorRow(cIdx, val)}
+                      onFocus={() => scrollToY(fieldOffsetsRef.current.designColor)}
+                      placeholder={`Color ${cIdx + 1} (e.g. Mint Green, Navy Blue)`}
+                      placeholderTextColor={COLORS.textLight}
+                      style={[styles.pmInput, { flex: 1, marginBottom: 0 }]}
+                    />
+                    <Pressable
+                      onPress={() => removePmColorRow(cIdx)}
+                      hitSlop={6}
+                      accessibilityLabel="Remove color row"
+                      style={styles.pmRemoveSizeBtn}
+                    >
+                      <Ionicons name="close" size={16} color={COLORS.danger} />
+                    </Pressable>
+                  </View>
+                ))}
               </View>
             </View>
 
@@ -741,16 +952,21 @@ export default function AddToProductModal({
             </View>
 
             {/* Selected Processed Images Preview */}
-            <Text style={styles.pmLabel}>
-              SELECTED PRODUCT IMAGES ({images.length})
-            </Text>
+            <View style={[styles.rowBetween, { marginTop: 10, marginBottom: 5 }]}>
+              <Text style={[styles.pmLabel, { marginTop: 0, marginBottom: 0 }]}>
+                LINKED PRODUCT IMAGES ({allModalImages.length})
+              </Text>
+              <Pressable onPress={pickMoreImagesForProduct}>
+                <Text style={styles.pmAddSizeText}>+ Add More Images</Text>
+              </Pressable>
+            </View>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ gap: 10, paddingVertical: 4 }}
             >
-              {images.map((it, idx) => {
-                const uri = resolveMediaUrl(it?.uri || it);
+              {allModalImages.map((it, idx) => {
+                const uri = resolveMediaUrl(it?.uri || it?.remoteUrl || it);
                 return (
                   <View key={it?.key || String(idx)} style={styles.pmImgPreviewBox}>
                     <Image

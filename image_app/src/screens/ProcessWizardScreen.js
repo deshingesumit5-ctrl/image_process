@@ -82,7 +82,7 @@ export default function ProcessWizardScreen({ route, navigation }) {
   const [backgrounds, setBackgrounds] = useState([]);
   const [customBackgrounds, setCustomBackgrounds] = useState([]);
   const [background, setBackground] = useState(null);
-  const [applyAll, setApplyAll] = useState(true);
+  const [applyAll, setApplyAll] = useState(false);
   const [current, setCurrent] = useState(0);
   const [result, setResult] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -283,6 +283,18 @@ export default function ProcessWizardScreen({ route, navigation }) {
     };
     setCustomBackgrounds((prev) => [newBg, ...prev]);
     setBackground(newBg);
+    setAssets((list) =>
+      list.map((item, idx) =>
+        applyAll || idx === current
+          ? {
+              ...item,
+              selectedBackground: newBg,
+              uri: item.cutoutUri || originals[idx] || item.uri,
+              composited: false,
+            }
+          : item
+      )
+    );
     Alert.alert(
       'Background added',
       'Custom background has been set and applied to current editing images.'
@@ -311,6 +323,13 @@ export default function ProcessWizardScreen({ route, navigation }) {
     if (background?.id === bgToEdit.id) {
       setBackground(updatedBg);
     }
+    setAssets((prev) =>
+      prev.map((item) =>
+        item?.selectedBackground?.id === bgToEdit.id
+          ? { ...item, selectedBackground: updatedBg }
+          : item
+      )
+    );
     Alert.alert('Background updated', 'Custom background has been updated.');
   };
 
@@ -342,9 +361,42 @@ export default function ProcessWizardScreen({ route, navigation }) {
     setCropOpen(false);
   };
 
+  const removeBackgroundForSingleAsset = async (targetAsset) => {
+    const actions = [];
+    const maxDim = 1500;
+    if (
+      targetAsset.width &&
+      targetAsset.height &&
+      Math.max(targetAsset.width, targetAsset.height) > maxDim
+    ) {
+      actions.push(
+        targetAsset.width >= targetAsset.height
+          ? { resize: { width: maxDim } }
+          : { resize: { height: maxDim } }
+      );
+    }
+    const normalized = await ImageManipulator.manipulateAsync(
+      targetAsset.uri,
+      actions,
+      {
+        compress: 0.92,
+        format: ImageManipulator.SaveFormat.PNG,
+      }
+    );
+    const remote = await cutOutBackground(normalized.uri, token);
+    const local = await persistLocalImage(remote);
+    return {
+      ...targetAsset,
+      uri: local,
+      cutoutUri: local,
+      backgroundRemoved: true,
+      composited: false,
+      cropped: true,
+    };
+  };
+
   const removeCurrentBackground = async () => {
-    const asset = assets[current];
-    if (!asset) {
+    if (!assets.length || !assets[current]) {
       Alert.alert(
         'Select an image',
         'Add an image before removing the background.'
@@ -353,29 +405,27 @@ export default function ProcessWizardScreen({ route, navigation }) {
     }
     setBusy(true);
     try {
-      const normalized = await ImageManipulator.manipulateAsync(asset.uri, [], {
-        compress: 1,
-        format: ImageManipulator.SaveFormat.PNG,
-      });
-      const remote = await cutOutBackground(normalized.uri, token);
-      const local = await persistLocalImage(remote);
-      setAssets((prev) =>
-        prev.map((item, idx) =>
-          idx === current
-            ? {
-                ...item,
-                uri: local,
-                cutoutUri: local,
-                backgroundRemoved: true,
-                composited: false,
-                cropped: true,
-              }
-            : item
-        )
-      );
+      const updated = [...assets];
+      // Process the currently focused image first so preview updates immediately,
+      // then process all remaining images in the batch so all image backgrounds are removed.
+      const order = [
+        current,
+        ...updated.map((_, idx) => idx).filter((idx) => idx !== current),
+      ];
+      for (const idx of order) {
+        const item = updated[idx];
+        if (!item) continue;
+        if (idx !== current && item.backgroundRemoved && item.cutoutUri) {
+          continue;
+        }
+        updated[idx] = await removeBackgroundForSingleAsset(item);
+        setAssets([...updated]);
+      }
       Alert.alert(
         'Background removed',
-        'Clean cropped image is ready as a PNG with a transparent background.'
+        updated.length > 1
+          ? `Background removed for all ${updated.length} images.`
+          : 'Clean cropped image is ready as a PNG with a transparent background.'
       );
     } catch (e) {
       console.log('[BG] error', e);
@@ -435,54 +485,116 @@ export default function ProcessWizardScreen({ route, navigation }) {
     setStep(2);
   };
 
-  const runProcess = async () => {
-    if (!background) {
-      Alert.alert('Choose a background');
-      return;
+  const processSingleAssetWithBg = async (item, index, targetBg) => {
+    if (!targetBg) {
+      return item;
     }
+    if (targetBg.isCustom) {
+      return {
+        ...item,
+        selectedBackground: targetBg,
+        appliedBackgroundId: targetBg.id,
+        composited: true,
+      };
+    }
+    const form = new FormData();
+    form.append('background_id', String(targetBg.id));
+    form.append('orientation', orientation);
+    form.append('apply_to_all', '0');
+
+    const src = item.cutoutUri || originals[index] || item.uri;
+    if (
+      item.productImageId &&
+      !item.cutoutUri &&
+      !item.cropped &&
+      src === originals[index]
+    ) {
+      form.append('product_image_ids[]', String(item.productImageId));
+    } else {
+      form.append('is_cutout[0]', item.cutoutUri ? '1' : '0');
+      await appendImageFile(form, src, index);
+    }
+
+    const res = await api.process(token, form);
+    const url = res.data?.[0]?.url;
+    if (!url) {
+      return {
+        ...item,
+        selectedBackground: targetBg,
+        appliedBackgroundId: targetBg.id,
+        composited: true,
+      };
+    }
+    const localUri = await persistLocalImage(url);
+    return {
+      ...item,
+      uri: localUri,
+      remoteUrl: url,
+      selectedBackground: targetBg,
+      appliedBackgroundId: targetBg.id,
+      composited: true,
+    };
+  };
+
+  const runProcess = async () => {
     if (!assets.length) {
       Alert.alert('Select images first');
       return;
     }
+    const hasAnyBg =
+      Boolean(background) ||
+      assets.some((a) => Boolean(a?.selectedBackground || a?.composited));
+    if (!hasAnyBg) {
+      Alert.alert('Choose a background');
+      return;
+    }
+
     setBusy(true);
-    const form = new FormData();
-    if (!background.isCustom) {
-      form.append('background_id', String(background.id));
-    }
-    form.append('orientation', orientation);
-    form.append('apply_to_all', applyAll ? '1' : '0');
-    for (let i = 0; i < assets.length; i += 1) {
-      const asset = assets[i];
-      const src = asset.cutoutUri || asset.uri;
-      if (
-        asset.productImageId &&
-        !asset.cutoutUri &&
-        !asset.cropped &&
-        asset.uri === originals[i]
-      ) {
-        form.append('product_image_ids[]', String(asset.productImageId));
-        continue;
-      }
-      form.append('is_cutout[]', asset.cutoutUri ? '1' : '0');
-      await appendImageFile(form, src, i);
-    }
     try {
-      const res = await api.process(token, form);
-      const rows = res.data || [];
-      setResult(rows);
-      await applyResultsToAssets(rows, assets);
-      if (rows.length) {
-        const rp = route.params?.products || [];
-        saveLocalRecentProcessed(
-          rows.map((r, i) => ({
-            url: r.url,
-            image_count: rows.length,
-            product:
-              assets[i]?.product ||
-              rp[i] ||
-              (rp.length === 1 ? rp[0] : null),
-          }))
-        );
+      const updated = [...assets];
+      for (let i = 0; i < updated.length; i += 1) {
+        const item = updated[i];
+        const targetBg = applyAll
+          ? background || item.selectedBackground
+          : item.selectedBackground || (i === current ? background : null);
+
+        if (!targetBg) {
+          continue;
+        }
+        const alreadyDoneWithSameBg =
+          item.composited &&
+          item.appliedBackgroundId &&
+          String(item.appliedBackgroundId) === String(targetBg.id);
+
+        if (alreadyDoneWithSameBg) {
+          continue;
+        }
+        updated[i] = await processSingleAssetWithBg(item, i, targetBg);
+      }
+
+      setAssets(updated);
+      const nextResults = updated.map((a) => ({
+        url: a.remoteUrl || a.uri,
+      }));
+      setResult(nextResults);
+
+      const rp = route.params?.products || [];
+      const allBatchUrls = updated
+        .map((a) => a.remoteUrl || a.uri)
+        .filter(Boolean);
+      if (allBatchUrls.length) {
+        const batchProduct =
+          updated.find((a) => a?.product)?.product ||
+          rp[0] ||
+          null;
+        saveLocalRecentProcessed([
+          {
+            url: allBatchUrls[0],
+            images: allBatchUrls,
+            image_count: allBatchUrls.length,
+            product: batchProduct,
+          },
+        ]);
       }
       setDeletedOutputs({});
       setStep(4);
@@ -495,104 +607,107 @@ export default function ProcessWizardScreen({ route, navigation }) {
   };
 
   const removeBackground = async () => {
-    if (!background) {
+    const asset = assets[current];
+    if (!asset) return;
+    const targetBg = asset.selectedBackground || background;
+    if (!targetBg) {
       Alert.alert('Choose a background');
       return;
     }
-    const asset = assets[current];
-    if (!asset) return;
     setBusy(true);
     try {
-      const form = new FormData();
-      if (!background.isCustom) {
-        form.append('background_id', String(background.id));
-      }
-      form.append('orientation', orientation);
-      form.append('apply_to_all', '0');
-      form.append('is_cutout[0]', asset.cutoutUri ? '1' : '0');
-      await appendImageFile(form, asset.cutoutUri || asset.uri, current);
-      const res = await api.process(token, form);
-      const rows = res.data || [];
-      if (rows[0]?.url) {
-        await applyResultsToAssets(rows, [asset]);
+      const processedAsset = await processSingleAssetWithBg(
+        asset,
+        current,
+        targetBg
+      );
+      setAssets((prev) =>
+        prev.map((item, idx) => (idx === current ? processedAsset : item))
+      );
+      setResult((prev) => {
+        const base =
+          prev.length === assets.length
+            ? [...prev]
+            : assets.map((a, idx) => ({
+                url: prev[idx]?.url || a.remoteUrl || a.uri,
+              }));
+        base[current] = {
+          url: processedAsset.remoteUrl || processedAsset.uri,
+        };
+        return base;
+      });
+      if (processedAsset.remoteUrl || processedAsset.uri) {
         saveLocalRecentProcessed([
           {
-            url: rows[0].url,
+            url: processedAsset.remoteUrl || processedAsset.uri,
+            images: [processedAsset.remoteUrl || processedAsset.uri],
             image_count: 1,
-            product: asset?.product || null,
+            product: processedAsset?.product || null,
           },
         ]);
-      } else {
-        setAssets((prev) =>
-          prev.map((item, idx) =>
-            idx === current ? { ...item, composited: true } : item
-          )
-        );
       }
-      Alert.alert(
-        'Background applied',
-        'Background applied successfully to current image.'
+      showToast(
+        `Applied "${targetBg.name}" to Image ${current + 1} only.`
       );
     } catch (e) {
       setAssets((prev) =>
         prev.map((item, idx) =>
-          idx === current ? { ...item, composited: true } : item
+          idx === current
+            ? {
+                ...item,
+                selectedBackground: targetBg,
+                appliedBackgroundId: targetBg.id,
+                composited: true,
+              }
+            : item
         )
       );
-      Alert.alert('Background applied', 'Applied background preview to image.');
+      showToast(`Applied "${targetBg.name}" preview to Image ${current + 1}.`);
     } finally {
       setBusy(false);
     }
   };
 
   const applyBgToAll = async () => {
-    if (!background) {
+    const targetBg = background || assets[current]?.selectedBackground;
+    if (!targetBg) {
       Alert.alert('Choose a background');
       return;
     }
     if (busy) return;
+    setApplyAll(true);
+    setBackground(targetBg);
     setBusy(true);
     try {
       const updated = [...assets];
-      const remoteEntries = [];
       for (let i = 0; i < updated.length; i += 1) {
-        const item = updated[i];
-        const form = new FormData();
-        if (!background.isCustom) {
-          form.append('background_id', String(background.id));
-        }
-        form.append('orientation', orientation);
-        form.append('apply_to_all', '0');
-        form.append('is_cutout[0]', item.cutoutUri ? '1' : '0');
-        await appendImageFile(form, item.cutoutUri || item.uri, i);
-        const res = await api.process(token, form);
-        const url = res.data?.[0]?.url;
-        if (url) {
-          const rp = route.params?.products || [];
-          remoteEntries.push({
-            url,
-            image_count: updated.length,
-            product:
-              item?.product ||
-              rp[i] ||
-              (rp.length === 1 ? rp[0] : null),
-          });
-        }
-        updated[i] = url
-          ? {
-              ...item,
-              uri: await persistLocalImage(url),
-              remoteUrl: url,
-              composited: true,
-            }
-          : { ...item, composited: true };
+        updated[i] = await processSingleAssetWithBg(
+          updated[i],
+          i,
+          targetBg
+        );
         setAssets([...updated]);
       }
-      if (remoteEntries.length) {
-        saveLocalRecentProcessed(remoteEntries);
+      const allBatchUrls = updated
+        .map((a) => a.remoteUrl || a.uri)
+        .filter(Boolean);
+      if (allBatchUrls.length) {
+        const rp = route.params?.products || [];
+        const batchProduct =
+          updated.find((a) => a?.product)?.product ||
+          rp[0] ||
+          null;
+        saveLocalRecentProcessed([
+          {
+            url: allBatchUrls[0],
+            images: allBatchUrls,
+            image_count: allBatchUrls.length,
+            product: batchProduct,
+          },
+        ]);
       }
-      setResult(updated.map((a) => ({ url: a.uri })));
-      Alert.alert('Done', 'Background applied to all images.');
+      setResult(updated.map((a) => ({ url: a.remoteUrl || a.uri })));
+      showToast(`Applied "${targetBg.name}" to all ${updated.length} images.`);
     } catch (e) {
       Alert.alert('Apply failed', e.message || 'Could not apply background.');
     } finally {
@@ -600,15 +715,15 @@ export default function ProcessWizardScreen({ route, navigation }) {
     }
   };
 
-  const linkProduct = async (p) => {
+  const linkProduct = async (p, applyToAllImages = true) => {
     const targetIdx = assets.length ? Math.min(current, assets.length - 1) : 0;
     const nextIdx = assets.findIndex((a, i) => i !== targetIdx && !a.product);
     setAssets((list) =>
       list.map((item, i) =>
-        i === targetIdx ? { ...item, product: p } : item
+        applyToAllImages || i === targetIdx ? { ...item, product: p } : item
       )
     );
-    if (nextIdx >= 0) setCurrent(nextIdx);
+    if (!applyToAllImages && nextIdx >= 0) setCurrent(nextIdx);
     try {
       const r = await api.product(token, p.id);
       const fetched = r?.data || r?.product || r;
@@ -616,7 +731,9 @@ export default function ProcessWizardScreen({ route, navigation }) {
         const full = { ...p, ...fetched };
         setAssets((list) =>
           list.map((item, i) =>
-            i === targetIdx ? { ...item, product: full } : item
+            applyToAllImages || i === targetIdx
+              ? { ...item, product: full }
+              : item
           )
         );
       }
@@ -624,9 +741,10 @@ export default function ProcessWizardScreen({ route, navigation }) {
   };
 
   const routeProducts = route.params?.products || [];
-  const rawSheetItems = (result.length ? result : assets).map((item, i) => {
+  const rawSheetItems = assets.map((asset, i) => {
+    const resRow = result[i];
     const baseProd =
-      assets[i]?.product ||
+      asset?.product ||
       routeProducts[i] ||
       (routeProducts.length === 1 ? routeProducts[0] : undefined);
     const matchedProd = baseProd?.id
@@ -638,7 +756,8 @@ export default function ProcessWizardScreen({ route, navigation }) {
     return {
       key: String(i),
       index: i,
-      uri: item.url || item.uri,
+      uri: asset.uri || resRow?.url || asset.remoteUrl,
+      remoteUrl: asset.remoteUrl || resRow?.url || asset.uri,
       product: linkedProd,
       designNumber:
         linkedProd?.design_number ||
@@ -915,9 +1034,20 @@ export default function ProcessWizardScreen({ route, navigation }) {
     (effectiveWidth - outGap * (step4Cols - 1)) / step4Cols
   );
 
+  const activePreviewBg = applyAll
+    ? background || preview?.selectedBackground
+    : preview?.selectedBackground || background;
+
   const showOverlay = Boolean(
-    background?.url && preview?.uri && !preview.composited
+    activePreviewBg?.url && preview?.uri && !preview.composited
   );
+
+  const selectStep3Image = (index) => {
+    setCurrent(index);
+    if (!applyAll && assets[index]?.selectedBackground) {
+      setBackground(assets[index].selectedBackground);
+    }
+  };
 
   const renderCompositePreview = (uri, height = 240) => (
     <View
@@ -932,7 +1062,7 @@ export default function ProcessWizardScreen({ route, navigation }) {
       {showOverlay ? (
         <>
           <Image
-            source={{ uri: background.url }}
+            source={{ uri: activePreviewBg.url }}
             style={{ position: 'absolute', width: '100%', height: '100%' }}
             resizeMode="cover"
           />
@@ -1355,7 +1485,9 @@ export default function ProcessWizardScreen({ route, navigation }) {
 
                   <View style={styles.carouselRow}>
                     <Pressable
-                      onPress={() => setCurrent((c) => Math.max(0, c - 1))}
+                      onPress={() =>
+                        selectStep3Image(Math.max(0, current - 1))
+                      }
                       style={styles.pagerCircle}
                     >
                       <Ionicons name="chevron-back" size={16} color={COLORS.textDark} />
@@ -1368,14 +1500,14 @@ export default function ProcessWizardScreen({ route, navigation }) {
                     >
                       {assets.map((a, i) => {
                         const active = current === i;
-                        const overlay =
-                          background?.url &&
-                          !a.composited &&
-                          (applyAll || i === current);
+                        const itemBg = applyAll
+                          ? background || a.selectedBackground
+                          : a.selectedBackground || (active ? background : null);
+                        const overlay = Boolean(itemBg?.url && !a.composited);
                         return (
                           <Pressable
                             key={`${a.uri}-${i}`}
-                            onPress={() => setCurrent(i)}
+                            onPress={() => selectStep3Image(i)}
                             style={[
                               styles.step3Thumb,
                               active && styles.step3ThumbActive,
@@ -1383,7 +1515,7 @@ export default function ProcessWizardScreen({ route, navigation }) {
                           >
                             {overlay ? (
                               <Image
-                                source={{ uri: background.url }}
+                                source={{ uri: itemBg.url }}
                                 style={{ position: 'absolute', width: '100%', height: '100%' }}
                                 resizeMode="cover"
                               />
@@ -1393,6 +1525,32 @@ export default function ProcessWizardScreen({ route, navigation }) {
                               style={{ width: '100%', height: '100%' }}
                               resizeMode="contain"
                             />
+                            {itemBg?.name ? (
+                              <View
+                                style={{
+                                  position: 'absolute',
+                                  bottom: 2,
+                                  left: 2,
+                                  right: 2,
+                                  backgroundColor: 'rgba(15, 42, 29, 0.78)',
+                                  borderRadius: 4,
+                                  paddingHorizontal: 3,
+                                  paddingVertical: 1,
+                                }}
+                              >
+                                <Text
+                                  numberOfLines={1}
+                                  style={{
+                                    color: '#FFFFFF',
+                                    fontSize: 8,
+                                    fontWeight: '700',
+                                    textAlign: 'center',
+                                  }}
+                                >
+                                  {itemBg.name}
+                                </Text>
+                              </View>
+                            ) : null}
                             {active ? (
                               <View style={styles.miniGreenCheck}>
                                 <Ionicons name="checkmark" size={11} color="#FFFFFF" />
@@ -1404,7 +1562,9 @@ export default function ProcessWizardScreen({ route, navigation }) {
                     </ScrollView>
                     <Pressable
                       onPress={() =>
-                        setCurrent((c) => Math.min(assets.length - 1, c + 1))
+                        selectStep3Image(
+                          Math.min(assets.length - 1, current + 1)
+                        )
                       }
                       style={styles.pagerCircle}
                     >
@@ -1421,7 +1581,12 @@ export default function ProcessWizardScreen({ route, navigation }) {
                   </View>
                   <View style={styles.segmentRow}>
                     <Pressable
-                      onPress={() => setApplyAll(false)}
+                      onPress={() => {
+                        setApplyAll(false);
+                        if (assets[current]?.selectedBackground) {
+                          setBackground(assets[current].selectedBackground);
+                        }
+                      }}
                       style={[
                         styles.segmentCard,
                         !applyAll && styles.segmentCardActive,
@@ -1441,7 +1606,9 @@ export default function ProcessWizardScreen({ route, navigation }) {
                         >
                           Selected Image Only
                         </Text>
-                        <Text style={styles.segmentSub}>(1 Image)</Text>
+                        <Text style={styles.segmentSub}>
+                          (Different BG per image)
+                        </Text>
                       </View>
                       {!applyAll ? (
                         <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />
@@ -1449,7 +1616,30 @@ export default function ProcessWizardScreen({ route, navigation }) {
                     </Pressable>
 
                     <Pressable
-                      onPress={() => setApplyAll(true)}
+                      onPress={() => {
+                        setApplyAll(true);
+                        const sharedBg =
+                          background || assets[current]?.selectedBackground;
+                        if (sharedBg) {
+                          setBackground(sharedBg);
+                          setAssets((list) =>
+                            list.map((x, idx) => ({
+                              ...x,
+                              selectedBackground: sharedBg,
+                              uri:
+                                x.appliedBackgroundId &&
+                                String(x.appliedBackgroundId) ===
+                                  String(sharedBg.id)
+                                  ? x.uri
+                                  : x.cutoutUri || originals[idx] || x.uri,
+                              composited:
+                                Boolean(x.composited) &&
+                                String(x.appliedBackgroundId) ===
+                                  String(sharedBg.id),
+                            }))
+                          );
+                        }
+                      }}
                       style={[
                         styles.segmentCard,
                         applyAll && styles.segmentCardActive,
@@ -1467,9 +1657,11 @@ export default function ProcessWizardScreen({ route, navigation }) {
                             applyAll && { color: COLORS.primaryText },
                           ]}
                         >
-                          All Images
+                          Apply Same BG to All
                         </Text>
-                        <Text style={styles.segmentSub}>({assets.length} Images)</Text>
+                        <Text style={styles.segmentSub}>
+                          (All {assets.length} Images)
+                        </Text>
                       </View>
                       {applyAll ? (
                         <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />
@@ -1587,18 +1779,30 @@ export default function ProcessWizardScreen({ route, navigation }) {
                     contentContainerStyle={{ gap: 10 }}
                   >
                     {backgrounds.map((bg) => {
-                      const active = background?.id === bg.id;
+                      const active = activePreviewBg?.id === bg.id;
                       return (
                         <View key={bg.id} style={{ alignItems: 'center', width: 92 }}>
                           <Pressable
                             onPress={() => {
                               setBackground(bg);
                               setAssets((list) =>
-                                list.map((x) =>
-                                  x.cutoutUri
-                                    ? { ...x, uri: x.cutoutUri, composited: false }
-                                    : x
-                                )
+                                list.map((x, idx) => {
+                                  if (!applyAll && idx !== current) {
+                                    return x;
+                                  }
+                                  const sameApplied =
+                                    x.composited &&
+                                    x.appliedBackgroundId &&
+                                    String(x.appliedBackgroundId) === String(bg.id);
+                                  return {
+                                    ...x,
+                                    selectedBackground: bg,
+                                    uri: sameApplied
+                                      ? x.uri
+                                      : x.cutoutUri || originals[idx] || x.uri,
+                                    composited: Boolean(sameApplied),
+                                  };
+                                })
                               );
                             }}
                             style={[
@@ -1682,7 +1886,7 @@ export default function ProcessWizardScreen({ route, navigation }) {
 
                   <View style={[styles.bottomBtnRow, { marginTop: 14 }]}>
                     <PillButton
-                      label="Apply to Selected"
+                      label="Apply to Selected Image"
                       variant="soft"
                       compact
                       disabled={busy}
@@ -1690,7 +1894,7 @@ export default function ProcessWizardScreen({ route, navigation }) {
                       style={{ flex: 1 }}
                     />
                     <PillButton
-                      label={busy ? 'Processing…' : 'Apply to All'}
+                      label={busy ? 'Processing…' : 'Apply Same BG to All'}
                       variant="soft"
                       compact
                       disabled={busy}

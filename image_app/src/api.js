@@ -2,7 +2,53 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { API_URL, MEDIA_BASE_URL, getCandidateApiUrls } from "./config";
 
 const API_URL_KEY = "api_url";
+const PRODUCT_EXTRA_META_KEY = "@rcd_product_extra_meta_v1";
 const TIMEOUT_MS = 3000;
+
+async function getLocalProductMetaMap() {
+  try {
+    const raw = await AsyncStorage.getItem(PRODUCT_EXTRA_META_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function enrichSingleProductMeta(p, metaMap = {}) {
+  if (!p || typeof p !== "object") return p;
+  const saved = p.id !== undefined && p.id !== null ? metaMap[String(p.id)] : null;
+  const fallbackCode = `PRD-${String(p.id || 1).padStart(4, "0")}`;
+  const productCode =
+    p.product_code || saved?.product_code || fallbackCode;
+  const rawColour = p.colour || saved?.colour || null;
+  const parsedColors =
+    Array.isArray(p.colors) && p.colors.length
+      ? p.colors
+      : Array.isArray(saved?.colors) && saved.colors.length
+        ? saved.colors
+        : String(rawColour || "")
+            .split(/[,|/]/)
+            .map((c) => c.trim())
+            .filter(Boolean);
+  const apiImages = Array.isArray(p.images) ? p.images : [];
+  const savedImages = Array.isArray(saved?.images) ? saved.images : [];
+  const mergedImages =
+    savedImages.length > apiImages.length
+      ? savedImages.map((im) => ({
+          ...im,
+          url: resolveMediaUrl(im?.url || im),
+          original_url: resolveMediaUrl(im?.original_url || im?.url || im),
+        }))
+      : apiImages;
+
+  return {
+    ...p,
+    product_code: productCode,
+    colour: rawColour || (parsedColors.length ? parsedColors.join(", ") : null),
+    colors: parsedColors,
+    images: mergedImages,
+  };
+}
 // Always end with /api, whether or not the saved address has it
 const withApi = (u) =>
   `${String(u || "").trim().replace(/\/+$/, "").replace(/\/api$/, "")}/api`;
@@ -215,11 +261,33 @@ export const api = {
     request(`/categories?q=${encodeURIComponent(q)}&page=${page}`, { token }),
   subCategories: (token, categoryId, page = 1) =>
     request(`/categories/${categoryId}/sub-categories?page=${page}`, { token }),
-  products: (token, params = {}) => {
+  products: async (token, params = {}) => {
     const qs = new URLSearchParams(params).toString();
-    return request(`/products?${qs}`, { token });
+    const [res, metaMap] = await Promise.all([
+      request(`/products?${qs}`, { token }),
+      getLocalProductMetaMap(),
+    ]);
+    if (Array.isArray(res?.data)) {
+      return {
+        ...res,
+        data: res.data.map((p) => enrichSingleProductMeta(p, metaMap)),
+      };
+    }
+    return res;
   },
-  product: (token, id) => request(`/products/${id}`, { token }),
+  product: async (token, id) => {
+    const [res, metaMap] = await Promise.all([
+      request(`/products/${id}`, { token }),
+      getLocalProductMetaMap(),
+    ]);
+    if (res?.data && typeof res.data === "object") {
+      return {
+        ...res,
+        data: enrichSingleProductMeta(res.data, metaMap),
+      };
+    }
+    return enrichSingleProductMeta(res, metaMap);
+  },
   createProduct: (token, formData) =>
     request("/products", {
       method: "POST",

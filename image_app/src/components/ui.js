@@ -323,6 +323,8 @@ export function CategoryCard({
 export function ProductCard({
   name,
   designNumber,
+  productCode,
+  imageCount = 1,
   imageUrl,
   selected = false,
   onPress,
@@ -373,15 +375,43 @@ export function ProductCard({
             <Ionicons name="checkmark" size={14} color="#FFFFFF" />
           ) : null}
         </View>
+        {imageCount > 1 ? (
+          <View
+            style={{
+              position: 'absolute',
+              bottom: 8,
+              right: 8,
+              backgroundColor: 'rgba(15, 42, 29, 0.78)',
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              borderRadius: 999,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+            }}
+          >
+            <Ionicons name="images-outline" size={11} color="#FFFFFF" />
+            <Text
+              style={{
+                color: '#FFFFFF',
+                fontSize: 10,
+                fontWeight: '700',
+                fontFamily: FONT_FAMILY,
+              }}
+            >
+              {imageCount}
+            </Text>
+          </View>
+        ) : null}
       </View>
       <View style={styles.prodFooter}>
         <Text style={styles.prodName} numberOfLines={1}>
           {name}
         </Text>
         <View style={styles.prodMetaRow}>
-          {designNumber ? (
+          {designNumber || productCode ? (
             <Text style={styles.prodDesign} numberOfLines={1}>
-              {designNumber}
+              {[productCode, designNumber].filter(Boolean).join(' · ')}
             </Text>
           ) : (
             <View />

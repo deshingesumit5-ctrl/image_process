@@ -38,19 +38,21 @@
                 </div>
             </div>
 
-            <div>
-                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Product Name <span class="text-rose-500">*</span></label>
-                <input name="name" value="{{ old('name', $product->name) }}" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-emerald-500" required placeholder="e.g. Traffic Shorts">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Product Code (Auto-Generated)</label>
+                    <input name="product_code" value="{{ old('product_code', $product->exists ? $product->resolvedProductCode() : ($product->product_code ?: \App\Models\Product::generateUniqueProductCode())) }}" readonly class="w-full px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-sm font-mono font-bold text-emerald-800 focus:outline-none">
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Product Name <span class="text-rose-500">*</span></label>
+                    <input name="name" value="{{ old('name', $product->name) }}" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-emerald-500" required placeholder="e.g. Traffic Shorts">
+                </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                     <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Design Number</label>
-                    <input name="design_number" value="{{ old('design_number', $product->design_number) }}" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-emerald-500"placeholder="e.g. 92093">
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Colour</label>
-                    <input name="colour" value="{{ old('colour', $product->colour) }}" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-emerald-500" placeholder="e.g. Mint Green">
+                    <input name="design_number" value="{{ old('design_number', $product->design_number) }}" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-emerald-500" placeholder="e.g. 92093">
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Barcode</label>
@@ -84,6 +86,24 @@
                         <span class="text-sm font-medium text-slate-700">Active</span>
                     </label>
                 </div>
+            </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="text-base font-bold text-slate-900">Available Colors</h2>
+                <button type="button" onclick="addColorRow()" class="text-xs font-semibold text-emerald-600 hover:text-emerald-700">+ Add More Color</button>
+            </div>
+            <div id="color-rows" class="space-y-2">
+                @php
+                    $colorRows = old('colors', $product->colorsList() ?: ['']);
+                @endphp
+                @foreach($colorRows as $cIdx => $colVal)
+                    <div class="flex items-center gap-3">
+                        <input name="colors[{{ $cIdx }}]" value="{{ $colVal }}" placeholder="Color (e.g. Mint Green, Navy Blue, White)" class="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-emerald-500">
+                        <button type="button" onclick="this.parentElement.remove()" class="p-2 text-rose-500 hover:bg-rose-50 rounded-lg">&times;</button>
+                    </div>
+                @endforeach
             </div>
         </div>
 
@@ -148,6 +168,14 @@
             div.className = 'flex items-center gap-3';
             div.innerHTML = `<input name="sizes[${i}][size]" placeholder="Size (e.g. M, L, XL)" class="w-1/2 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-emerald-500"><input name="sizes[${i}][rate]" placeholder="Rate (₹)" class="w-1/2 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-emerald-500">`;
             wrap.appendChild(div); i++;
+        }
+        let cIdx = {{ count($colorRows ?? [1]) }};
+        function addColorRow() {
+            const wrap = document.getElementById('color-rows');
+            const div = document.createElement('div');
+            div.className = 'flex items-center gap-3';
+            div.innerHTML = `<input name="colors[${cIdx}]" placeholder="Color (e.g. Mint Green, Navy Blue, White)" class="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-emerald-500"><button type="button" onclick="this.parentElement.remove()" class="p-2 text-rose-500 hover:bg-rose-50 rounded-lg">&times;</button>`;
+            wrap.appendChild(div); cIdx++;
         }
     </script>
 </x-layouts.app>

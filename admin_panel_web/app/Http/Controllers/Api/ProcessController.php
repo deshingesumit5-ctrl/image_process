@@ -36,7 +36,9 @@ class ProcessController extends Controller
     public function store(Request $request, ImageProcessingService $processor)
     {
         $data = $request->validate([
-            'background_id' => ['required', 'exists:backgrounds,id'],
+            'background_id' => ['nullable', 'exists:backgrounds,id'],
+            'background_ids' => ['nullable', 'array'],
+            'background_ids.*' => ['nullable', 'exists:backgrounds,id'],
             'orientation' => ['nullable', 'in:horizontal,vertical'],
             'product_image_ids' => ['nullable'],
             'images' => ['nullable', 'array'],
@@ -51,15 +53,21 @@ class ProcessController extends Controller
             $ids = array_filter(explode(',', $ids));
         }
 
-        $background = Background::query()->findOrFail($data['background_id']);
+        $defaultBgId = $data['background_id'] ?? ($data['background_ids'][0] ?? null);
+        abort_if(! $defaultBgId, 422, 'Choose a background.');
+        $defaultBackground = Background::query()->findOrFail($defaultBgId);
+        $bgIds = is_array($data['background_ids'] ?? null) ? $data['background_ids'] : [];
         $results = [];
 
         if (! empty($ids)) {
             $images = ProductImage::query()->with('product')->whereIn('id', $ids)->get();
-            foreach ($images as $image) {
+            foreach ($images as $idx => $image) {
+                $itemBg = ! empty($bgIds[$idx])
+                    ? (Background::query()->find($bgIds[$idx]) ?? $defaultBackground)
+                    : $defaultBackground;
                 $processed = $processor->processProductImage(
                     $image,
-                    $background,
+                    $itemBg,
                     (bool) $image->product?->keep_original,
                     $request->user()->id,
                     'app'
@@ -67,16 +75,20 @@ class ProcessController extends Controller
                 $results[] = [
                     'id' => $processed->id,
                     'url' => url('api/media/'.$processed->displayPath()),
+                    'background_id' => $itemBg->id,
                 ];
             }
         }
 
         if ($request->hasFile('images')) {
             foreach ($request->file('images') as $i => $file) {
+                $itemBg = ! empty($bgIds[$i])
+                    ? (Background::query()->find($bgIds[$i]) ?? $defaultBackground)
+                    : $defaultBackground;
                 $saved = $processor->processUploadedFile(
                     $file,
-                    $background,
-                    $data['orientation'] ?? $background->orientation,
+                    $itemBg,
+                    $data['orientation'] ?? $itemBg->orientation,
                     $request->user()->id,
                     'app',
                     (bool) ($data['is_cutout'][$i] ?? false)
@@ -84,6 +96,7 @@ class ProcessController extends Controller
                 $results[] = [
                     'url' => url('api/media/'.$saved['processed_path']),
                     'original_url' => url('api/media/'.$saved['original_path']),
+                    'background_id' => $itemBg->id,
                 ];
             }
         }

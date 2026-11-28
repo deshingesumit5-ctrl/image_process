@@ -872,15 +872,50 @@ export async function renderCatalogCardToDataUrl(items = []) {
   return canvas.toDataURL("image/png", 1);
 }
 
+async function compressWebBlobIfNeeded(blob) {
+  if (!blob || blob.size <= 320 * 1024 || typeof document === "undefined") {
+    return blob;
+  }
+  try {
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await loadHtmlImage(objectUrl);
+      const maxDim = 1400;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round((img.width || 800) * scale));
+      const h = Math.max(1, Math.round((img.height || 800) * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const compressed = await new Promise((resolve) =>
+        canvas.toBlob((b) => resolve(b), "image/jpeg", 0.88),
+      );
+      if (compressed && compressed.size < blob.size) {
+        return compressed;
+      }
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    // Fall back to original blob
+  }
+  return blob;
+}
+
 export async function appendImageFile(form, uri, index = 0) {
   if (Platform.OS === "web") {
     const response = await fetch(uri);
     if (!response.ok) throw new Error("Could not read this image for upload.");
-    const blob = await response.blob();
-    if (!blob.type || !blob.type.startsWith("image/")) {
+    const rawBlob = await response.blob();
+    if (!rawBlob.type || !rawBlob.type.startsWith("image/")) {
       throw new Error("Selected file is not a valid image.");
     }
-    const type = blob.type;
+    const blob = await compressWebBlobIfNeeded(rawBlob);
+    const type = blob.type || rawBlob.type || "image/jpeg";
     const ext = type.includes("png")
       ? "png"
       : type.includes("webp")
@@ -888,12 +923,18 @@ export async function appendImageFile(form, uri, index = 0) {
         : "jpg";
     form.append(
       "images[]",
-      new File([blob], `image-${index}.${ext}`, { type }),
+      new File([blob], `image-${index}-${Date.now()}.${ext}`, { type }),
     );
     return;
   }
 
-  const cleanUri = String(uri || "");
+  let cleanUri = String(uri || "");
+  if (!/^file:\/\//i.test(cleanUri)) {
+    const persisted = await persistLocalImage(cleanUri);
+    if (persisted) {
+      cleanUri = String(persisted);
+    }
+  }
   const png = cleanUri.toLowerCase().includes(".png");
   if (/^file:\/\//i.test(cleanUri)) {
     try {
@@ -906,7 +947,9 @@ export async function appendImageFile(form, uri, index = 0) {
   }
   form.append("images[]", {
     uri: cleanUri,
-    name: png ? `image-${index}.png` : `image-${index}.jpg`,
+    name: png
+      ? `image-${index}-${Date.now()}.png`
+      : `image-${index}-${Date.now()}.jpg`,
     type: png ? "image/png" : "image/jpeg",
   });
 }

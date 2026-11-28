@@ -4,6 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $title ?? 'Admin Panel Web' }}</title>
+    <link rel="icon" type="image/png" href="{{ asset('rcd-logo.png') }}?v=rcd">
+    <link rel="shortcut icon" type="image/png" href="{{ asset('rcd-logo.png') }}?v=rcd">
     <script src="https://cdn.tailwindcss.com"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <script>
@@ -40,7 +42,8 @@
                 <button @click="mobileOpen = true" class="lg:hidden p-2 -ml-2 rounded-lg text-slate-200 hover:bg-white/10" aria-label="Open menu">
                     <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>
                 </button>
-                <a href="{{ route('dashboard') }}" class="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+                <a href="{{ route('dashboard') }}" class="text-xl font-bold tracking-tight text-white flex items-center gap-2.5">
+                    <img src="{{ asset('rcd-logo.png') }}" alt="RCD Group" class="w-9 h-9 rounded-lg bg-white p-0.5 object-contain">
                     <span class="text-white">Admin Panel Web</span>
                 </a>
 

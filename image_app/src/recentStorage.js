@@ -2,14 +2,120 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { resolveMediaUrl } from './api';
 
 const RECENT_PROCESSED_KEY = '@rcd_recent_processed_items_v1';
+const DELETED_RECENT_KEY = '@rcd_deleted_recent_processed_v1';
+const PRODUCT_EXTRA_META_KEY = '@rcd_product_extra_meta_v1';
 const MAX_RECENT_ITEMS = 40;
+
+function urlBasename(u) {
+  if (!u || typeof u !== 'string') return '';
+  const clean = u.split('?')[0].split('#')[0];
+  const parts = clean.split('/');
+  return parts[parts.length - 1] || '';
+}
+
+export async function loadDeletedRecentProcessed() {
+  try {
+    const raw = await AsyncStorage.getItem(DELETED_RECENT_KEY);
+    if (!raw) return { ids: [], urls: [], names: [], times: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      ids: Array.isArray(parsed?.ids) ? parsed.ids.map(String) : [],
+      urls: Array.isArray(parsed?.urls) ? parsed.urls : [],
+      names: Array.isArray(parsed?.names) ? parsed.names : [],
+      times: Array.isArray(parsed?.times) ? parsed.times : [],
+    };
+  } catch {
+    return { ids: [], urls: [], names: [], times: [] };
+  }
+}
+
+export async function markRecentProcessedDeleted(item) {
+  if (!item) return;
+  try {
+    const current = await loadDeletedRecentProcessed();
+    const idSet = new Set(current.ids);
+    const urlSet = new Set(current.urls);
+    const nameSet = new Set(current.names);
+    const timeSet = new Set(current.times);
+
+    if (item.id !== undefined && item.id !== null) {
+      idSet.add(String(item.id));
+    }
+    const candidateUrls = [
+      item.url,
+      item.uri,
+      item.thumbnail_url,
+      ...(Array.isArray(item.images) ? item.images : []),
+    ]
+      .map((u) => resolveMediaUrl(u))
+      .filter(Boolean);
+
+    candidateUrls.forEach((u) => {
+      urlSet.add(u);
+      const base = urlBasename(u);
+      if (base && base.length > 5) {
+        nameSet.add(base);
+      }
+    });
+
+    if (item.processed_at) {
+      timeSet.add(String(item.processed_at));
+    }
+
+    await AsyncStorage.setItem(
+      DELETED_RECENT_KEY,
+      JSON.stringify({
+        ids: [...idSet].slice(-200),
+        urls: [...urlSet].slice(-200),
+        names: [...nameSet].slice(-200),
+        times: [...timeSet].slice(-200),
+      })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function isRowDeleted(row, deleted) {
+  if (!row || !deleted) return false;
+  const idSet = new Set((deleted.ids || []).map(String));
+  const urlSet = new Set(deleted.urls || []);
+  const nameSet = new Set(deleted.names || []);
+  const timeSet = new Set(deleted.times || []);
+
+  if (row.id !== undefined && row.id !== null && idSet.has(String(row.id))) {
+    return true;
+  }
+  if (row.processed_at && timeSet.has(String(row.processed_at))) {
+    return true;
+  }
+  const rowUrls = [
+    row.url,
+    row.uri,
+    row.thumbnail_url,
+    ...(Array.isArray(row.images) ? row.images : []),
+  ]
+    .map((u) => resolveMediaUrl(u))
+    .filter(Boolean);
+
+  for (const u of rowUrls) {
+    if (urlSet.has(u)) return true;
+    const base = urlBasename(u);
+    if (base && nameSet.has(base)) return true;
+  }
+  return false;
+}
 
 export async function loadLocalRecentProcessed() {
   try {
-    const raw = await AsyncStorage.getItem(RECENT_PROCESSED_KEY);
+    const [raw, deleted] = await Promise.all([
+      AsyncStorage.getItem(RECENT_PROCESSED_KEY),
+      loadDeletedRecentProcessed(),
+    ]);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((row) => !isRowDeleted(row, deleted));
   } catch {
     return [];
   }
@@ -18,14 +124,33 @@ export async function loadLocalRecentProcessed() {
 export async function saveLocalRecentProcessed(entries = []) {
   try {
     const valid = entries
-      .filter((item) => item && (item.url || item.uri))
-      .map((item) => ({
-        id: item.id || `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        url: resolveMediaUrl(item.url || item.uri),
-        image_count: item.image_count || 1,
-        processed_at: item.processed_at || new Date().toISOString(),
-        product: item.product || null,
-      }));
+      .filter(
+        (item) =>
+          item &&
+          (item.url ||
+            item.uri ||
+            (Array.isArray(item.images) && item.images.length))
+      )
+      .map((item) => {
+        const imgs = (
+          Array.isArray(item.images) && item.images.length
+            ? item.images
+            : [item.url || item.uri]
+        )
+          .map((u) => resolveMediaUrl(u))
+          .filter(Boolean);
+        const primaryUrl = imgs[0] || resolveMediaUrl(item.url || item.uri);
+        return {
+          id:
+            item.id ||
+            `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          url: primaryUrl,
+          images: imgs.length ? imgs : [primaryUrl].filter(Boolean),
+          image_count: item.image_count || imgs.length || 1,
+          processed_at: item.processed_at || new Date().toISOString(),
+          product: item.product || null,
+        };
+      });
     if (!valid.length) return;
     const existing = await loadLocalRecentProcessed();
     const merged = [...valid, ...existing].slice(0, MAX_RECENT_ITEMS);
@@ -38,8 +163,10 @@ export async function saveLocalRecentProcessed(entries = []) {
 export async function removeLocalRecentProcessed(item) {
   if (!item) return;
   try {
-    const existing = await loadLocalRecentProcessed();
-    if (!existing.length) return;
+    await markRecentProcessedDeleted(item);
+    const raw = await AsyncStorage.getItem(RECENT_PROCESSED_KEY);
+    const existing = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(existing) || !existing.length) return;
     const itemUrls = new Set(
       [
         item.url,
@@ -49,6 +176,9 @@ export async function removeLocalRecentProcessed(item) {
       ]
         .map((u) => resolveMediaUrl(u))
         .filter(Boolean)
+    );
+    const itemNames = new Set(
+      [...itemUrls].map(urlBasename).filter((n) => n && n.length > 5)
     );
     const itemId =
       item.id !== undefined && item.id !== null ? String(item.id) : null;
@@ -64,10 +194,18 @@ export async function removeLocalRecentProcessed(item) {
         removedDirect = true;
         return false;
       }
-      const entryUrl = resolveMediaUrl(entry?.url || entry?.uri);
-      if (entryUrl && itemUrls.has(entryUrl)) {
-        removedDirect = true;
-        return false;
+      const entryUrls = [
+        entry?.url,
+        entry?.uri,
+        ...(Array.isArray(entry?.images) ? entry.images : []),
+      ]
+        .map((u) => resolveMediaUrl(u))
+        .filter(Boolean);
+      for (const u of entryUrls) {
+        if (itemUrls.has(u) || itemNames.has(urlBasename(u))) {
+          removedDirect = true;
+          return false;
+        }
       }
       if (item.processed_at && entry?.processed_at === item.processed_at) {
         removedDirect = true;
@@ -76,7 +214,6 @@ export async function removeLocalRecentProcessed(item) {
       return true;
     });
 
-    // If the item was matched only by timestamp (no stored URL), remove its closest timestamp match.
     if (!removedDirect && itemUrls.size === 0 && !Number.isNaN(itemTime)) {
       let bestIdx = -1;
       let bestDiff = Infinity;
@@ -101,13 +238,6 @@ export async function removeLocalRecentProcessed(item) {
   } catch {
     // Ignore storage errors
   }
-}
-
-function urlBasename(u) {
-  if (!u || typeof u !== 'string') return '';
-  const clean = u.split('?')[0].split('#')[0];
-  const parts = clean.split('/');
-  return parts[parts.length - 1] || '';
 }
 
 export async function updateLocalRecentProduct(target, product) {
@@ -139,15 +269,20 @@ export async function updateLocalRecentProduct(target, product) {
     let next = existing.map((entry) => {
       const entryId =
         entry?.id !== undefined && entry?.id !== null ? String(entry.id) : null;
-      const entryUrl = resolveMediaUrl(entry?.url || entry?.uri);
-      const entryName = urlBasename(entryUrl);
+      const entryUrls = [
+        entry?.url,
+        entry?.uri,
+        ...(Array.isArray(entry?.images) ? entry.images : []),
+      ]
+        .map((u) => resolveMediaUrl(u))
+        .filter(Boolean);
       const entryTime = entry?.processed_at
         ? new Date(entry.processed_at).getTime()
         : NaN;
 
       const idMatch = Boolean(targetId && entryId && targetId === entryId);
-      const urlMatch = Boolean(entryUrl && targetUrls.has(entryUrl));
-      const nameMatch = Boolean(entryName && targetNames.has(entryName));
+      const urlMatch = entryUrls.some((u) => targetUrls.has(u));
+      const nameMatch = entryUrls.some((u) => targetNames.has(urlBasename(u)));
       const timeMatch =
         !Number.isNaN(targetTime) &&
         !Number.isNaN(entryTime) &&
@@ -161,19 +296,15 @@ export async function updateLocalRecentProduct(target, product) {
     });
 
     if (!matched) {
-      const fallbackUrl =
-        resolveMediaUrl(
-          target.thumbnail_url ||
-            target.url ||
-            target.uri ||
-            (Array.isArray(target.images) ? target.images[0] : null)
-        ) || null;
+      const fallbackImgs = [...targetUrls];
+      const fallbackUrl = fallbackImgs[0] || null;
       if (fallbackUrl) {
         next = [
           {
             id: target.id || `local-${Date.now()}`,
             url: fallbackUrl,
-            image_count: target.image_count || 1,
+            images: fallbackImgs,
+            image_count: fallbackImgs.length || target.image_count || 1,
             processed_at: target.processed_at || new Date().toISOString(),
             product,
           },
@@ -188,112 +319,199 @@ export async function updateLocalRecentProduct(target, product) {
   }
 }
 
+export async function saveLocalProductMeta(productId, meta = {}) {
+  if (!productId) return;
+  try {
+    const raw = await AsyncStorage.getItem(PRODUCT_EXTRA_META_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    const key = String(productId);
+    map[key] = {
+      ...(map[key] || {}),
+      ...meta,
+    };
+    await AsyncStorage.setItem(PRODUCT_EXTRA_META_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function loadLocalProductMetaMap() {
+  try {
+    const raw = await AsyncStorage.getItem(PRODUCT_EXTRA_META_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Enrich backend ProcessingLog rows with actual processed image URLs and product metadata
- * from backend fields, local AsyncStorage history, or processed Product Master images.
+ * from backend fields, local AsyncStorage history, or processed Product Master images,
+ * while permanently filtering out any deleted items.
  */
-export function mergeRecentProcessingRows(backendRows = [], localRows = [], products = []) {
+export function mergeRecentProcessingRows(
+  backendRows = [],
+  localRows = [],
+  products = [],
+  deleted = { ids: [], urls: [], names: [], times: [] }
+) {
+  const cleanBackendRows = (backendRows || []).filter(
+    (r) => !isRowDeleted(r, deleted)
+  );
+  const cleanLocalRows = (localRows || []).filter(
+    (r) => !isRowDeleted(r, deleted)
+  );
+
   const processedProductImages = [];
   for (const prod of products || []) {
+    const prodImgUrls = (prod?.images || [])
+      .map((img) =>
+        resolveMediaUrl(img?.url || img?.processed_url || img?.original_url)
+      )
+      .filter(Boolean);
     for (const img of prod?.images || []) {
       const candidateUrl = img?.url || img?.processed_url || img?.original_url;
       if (!candidateUrl) continue;
-      if (img.is_processed || (img.url && img.original_url && img.url !== img.original_url)) {
+      if (
+        img.is_processed ||
+        (img.url && img.original_url && img.url !== img.original_url)
+      ) {
         processedProductImages.push({
           url: resolveMediaUrl(candidateUrl),
+          images: prodImgUrls,
           product: prod,
         });
       }
     }
   }
-  // Fallback pool if no images explicitly marked is_processed
   const anyProductImages = [];
   if (!processedProductImages.length) {
     for (const prod of products || []) {
+      const prodImgUrls = (prod?.images || [])
+        .map((img) => resolveMediaUrl(img?.url || img?.original_url))
+        .filter(Boolean);
       for (const img of prod?.images || []) {
         const candidateUrl = img?.url || img?.original_url;
         if (candidateUrl) {
           anyProductImages.push({
             url: resolveMediaUrl(candidateUrl),
+            images: prodImgUrls,
             product: prod,
           });
         }
       }
     }
   }
-  const fallbackPool = processedProductImages.length ? processedProductImages : anyProductImages;
+  const fallbackPool = processedProductImages.length
+    ? processedProductImages
+    : anyProductImages;
   const usedLocalIndices = new Set();
 
-  if (!backendRows.length && localRows.length) {
-    return localRows.map((entry, idx) => ({
-      id: entry.id || `local-${idx}`,
-      image_count: entry.image_count || 1,
-      processed_at: entry.processed_at,
-      thumbnail_url: resolveMediaUrl(entry.url),
-      images: [resolveMediaUrl(entry.url)].filter(Boolean),
-      product: entry.product || null,
-    }));
+  if (!cleanBackendRows.length && cleanLocalRows.length) {
+    return cleanLocalRows
+      .map((entry, idx) => {
+        const imgs = (
+          Array.isArray(entry.images) && entry.images.length
+            ? entry.images
+            : [entry.url]
+        )
+          .map((u) => resolveMediaUrl(u))
+          .filter(Boolean);
+        return {
+          id: entry.id || `local-${idx}`,
+          image_count: imgs.length || entry.image_count || 1,
+          processed_at: entry.processed_at,
+          thumbnail_url: imgs[0] || resolveMediaUrl(entry.url),
+          images: imgs,
+          product: entry.product || null,
+        };
+      })
+      .filter((r) => !isRowDeleted(r, deleted));
   }
 
   let poolCursor = 0;
-  return backendRows.map((row) => {
-    const directCandidates = [
-      row.thumbnail_url,
-      row.processed_url,
-      row.image_url,
-      row.url,
-      row.thumbnail,
-      row.processed_path,
-      row.image_path,
-      Array.isArray(row.images) ? (row.images[0]?.url || row.images[0]) : null,
-    ].filter(Boolean);
+  return cleanBackendRows
+    .map((row) => {
+      const directCandidates = [
+        row.thumbnail_url,
+        row.processed_url,
+        row.image_url,
+        row.url,
+        row.thumbnail,
+        row.processed_path,
+        row.image_path,
+        Array.isArray(row.images) ? row.images[0]?.url || row.images[0] : null,
+      ].filter(Boolean);
 
-    let resolvedUrl = directCandidates.length ? resolveMediaUrl(directCandidates[0]) : null;
-    let product = row.product || null;
+      let resolvedUrl = directCandidates.length
+        ? resolveMediaUrl(directCandidates[0])
+        : null;
+      let resolvedImages =
+        Array.isArray(row.images) && row.images.length
+          ? row.images.map((im) => resolveMediaUrl(im?.url || im)).filter(Boolean)
+          : [];
+      let product = row.product || null;
 
-    if (!resolvedUrl && localRows.length) {
-      const rowTime = row.processed_at ? new Date(row.processed_at).getTime() : NaN;
-      let bestIdx = -1;
-      let bestDiff = Infinity;
-      localRows.forEach((loc, idx) => {
-        if (usedLocalIndices.has(idx)) return;
-        const locTime = loc.processed_at ? new Date(loc.processed_at).getTime() : NaN;
-        if (!Number.isNaN(rowTime) && !Number.isNaN(locTime)) {
-          const diff = Math.abs(rowTime - locTime);
-          if (diff < 180000 && diff < bestDiff) {
-            bestDiff = diff;
-            bestIdx = idx;
+      if (!resolvedUrl && cleanLocalRows.length) {
+        const rowTime = row.processed_at
+          ? new Date(row.processed_at).getTime()
+          : NaN;
+        let bestIdx = -1;
+        let bestDiff = Infinity;
+        cleanLocalRows.forEach((loc, idx) => {
+          if (usedLocalIndices.has(idx)) return;
+          const locTime = loc.processed_at
+            ? new Date(loc.processed_at).getTime()
+            : NaN;
+          if (!Number.isNaN(rowTime) && !Number.isNaN(locTime)) {
+            const diff = Math.abs(rowTime - locTime);
+            if (diff < 180000 && diff < bestDiff) {
+              bestDiff = diff;
+              bestIdx = idx;
+            }
           }
+        });
+        if (bestIdx === -1) {
+          bestIdx = cleanLocalRows.findIndex(
+            (_, idx) => !usedLocalIndices.has(idx)
+          );
         }
-      });
-      if (bestIdx === -1) {
-        bestIdx = localRows.findIndex((_, idx) => !usedLocalIndices.has(idx));
+        if (bestIdx >= 0) {
+          usedLocalIndices.add(bestIdx);
+          const locEntry = cleanLocalRows[bestIdx];
+          resolvedUrl = resolveMediaUrl(locEntry.url);
+          if (Array.isArray(locEntry.images) && locEntry.images.length) {
+            resolvedImages = locEntry.images
+              .map((u) => resolveMediaUrl(u))
+              .filter(Boolean);
+          }
+          product = product || locEntry.product || null;
+        }
       }
-      if (bestIdx >= 0) {
-        usedLocalIndices.add(bestIdx);
-        resolvedUrl = resolveMediaUrl(localRows[bestIdx].url);
-        product = product || localRows[bestIdx].product || null;
+
+      if (!resolvedUrl && fallbackPool.length) {
+        const pick = fallbackPool[poolCursor % fallbackPool.length];
+        poolCursor += 1;
+        resolvedUrl = pick.url;
+        if (!resolvedImages.length && Array.isArray(pick.images)) {
+          resolvedImages = pick.images;
+        }
+        product = product || pick.product || null;
       }
-    }
 
-    if (!resolvedUrl && fallbackPool.length) {
-      const pick = fallbackPool[poolCursor % fallbackPool.length];
-      poolCursor += 1;
-      resolvedUrl = pick.url;
-      product = product || pick.product || null;
-    }
+      const imagesList = resolvedImages.length
+        ? resolvedImages
+        : resolvedUrl
+          ? [resolvedUrl]
+          : [];
 
-    const imagesList = Array.isArray(row.images) && row.images.length
-      ? row.images.map((im) => resolveMediaUrl(im?.url || im)).filter(Boolean)
-      : resolvedUrl
-        ? [resolvedUrl]
-        : [];
-
-    return {
-      ...row,
-      thumbnail_url: resolvedUrl,
-      images: imagesList,
-      product,
-    };
-  });
+      return {
+        ...row,
+        image_count: Math.max(Number(row.image_count) || 1, imagesList.length),
+        thumbnail_url: resolvedUrl || imagesList[0] || null,
+        images: imagesList,
+        product,
+      };
+    })
+    .filter((r) => !isRowDeleted(r, deleted));
 }
