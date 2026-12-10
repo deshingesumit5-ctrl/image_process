@@ -3,7 +3,7 @@ import { API_URL, MEDIA_BASE_URL, getCandidateApiUrls } from "./config";
 
 const API_URL_KEY = "api_url";
 const PRODUCT_EXTRA_META_KEY = "@rcd_product_extra_meta_v1";
-const TIMEOUT_MS = 3000;
+const TIMEOUT_MS = 25000;
 
 async function getLocalProductMetaMap() {
   try {
@@ -71,14 +71,12 @@ const IMAGE_KEYS = new Set([
 export async function restoreApiUrl() {
   try {
     const saved = await AsyncStorage.getItem(API_URL_KEY);
-    if (saved) {
-      const isTargetRemote = /^https:\/\//i.test(API_URL);
-      if (!isTargetRemote || withApi(saved) === withApi(API_URL)) {
-        activeApiUrl = withApi(saved);
-      } else {
-        activeApiUrl = withApi(API_URL);
-        AsyncStorage.setItem(API_URL_KEY, activeApiUrl).catch(() => {});
-      }
+    const allowed = new Set(getCandidateApiUrls().map(withApi));
+    if (saved && allowed.has(withApi(saved))) {
+      activeApiUrl = withApi(saved);
+    } else {
+      activeApiUrl = withApi(API_URL);
+      AsyncStorage.setItem(API_URL_KEY, activeApiUrl).catch(() => {});
     }
   } catch (e) {}
 }
@@ -218,6 +216,7 @@ async function requestOnce(
         details || json.message || `Request failed (${res.status})`,
       );
       error.status = res.status;
+      error.errors = json.errors;
       throw error;
     }
     return json;
@@ -250,14 +249,35 @@ async function request(path, options = {}) {
     }
   }
 
+  const reason =
+    lastError?.name === "AbortError"
+      ? "request timed out"
+      : lastError?.message || "timeout";
   throw new Error(
-    `Cannot reach API at ${activeApiUrl}. Make sure Laravel server is running (e.g. php artisan serve --port=8080). (${lastError?.message || "timeout"})`,
+    `Cannot reach API at ${activeApiUrl}. Make sure Laravel server is running (e.g. php artisan serve --port=8080). (${reason})`,
   );
 }
 
 export const api = {
   login: (email, password) =>
-    request("/login", { method: "POST", body: { email, password } }),
+    request("/login", {
+      method: "POST",
+      body: { email: String(email || "").trim().toLowerCase(), password },
+    }),
+  logout: (token) => request("/logout", { method: "POST", token }),
+  resetPassword: (payload) =>
+    request("/password/reset-update", {
+      method: "POST",
+      body: {
+        ...payload,
+        ...(payload?.email !== undefined
+          ? { email: String(payload.email || "").trim().toLowerCase() }
+          : {}),
+        ...(payload?.new_email !== undefined && payload?.new_email !== null
+          ? { new_email: String(payload.new_email || "").trim().toLowerCase() }
+          : {}),
+      },
+    }),
   me: (token) => request("/me", { token }),
   categories: (token, q = "", page = 1) =>
     request(`/categories?q=${encodeURIComponent(q)}&page=${page}`, { token }),
@@ -342,7 +362,17 @@ export const api = {
       timeout: 180000,
     }),
   updateProfile: (token, body) =>
-    request("/profile", { method: "PUT", token, body }),
+    request("/profile", {
+      method: "PUT",
+      token,
+      body: {
+        ...body,
+        ...(body?.name !== undefined ? { name: String(body.name).trim() } : {}),
+        ...(body?.email !== undefined
+          ? { email: String(body.email).trim().toLowerCase() }
+          : {}),
+      },
+    }),
 };
 
 async function fetchAllPagesWithMeta(fetchPage, maxPages = 5) {

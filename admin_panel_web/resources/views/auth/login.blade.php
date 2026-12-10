@@ -96,9 +96,9 @@
                     class="w-full rounded-lg border border-white/10 bg-[#0b0f1a] px-3 py-2.5 text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none">
             </div>
             <div>
-                <label class="mb-1.5 block text-sm text-slate-200">Enter New Password <span class="text-rose-400">*</span></label>
+                <label class="mb-1.5 block text-sm text-slate-200">Enter New Password <span class="text-rose-400">*</span> <span class="text-xs text-slate-400">(min. 8 characters)</span></label>
                 <div class="relative">
-                    <input id="newPassword" type="password" placeholder="Enter new password"
+                    <input id="newPassword" type="password" minlength="8" placeholder="Enter new password (min. 8 chars)"
                         class="w-full rounded-lg border border-white/10 bg-[#0b0f1a] px-3 py-2.5 pr-10 text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none">
                     <button type="button" class="toggleModalPassword absolute inset-y-0 right-0 flex items-center pr-3 text-slate-500 hover:text-slate-300" data-target="newPassword">
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -168,12 +168,17 @@
     closeModalX.addEventListener('click', closeModal);
 
     saveReset.addEventListener('click', async () => {
-        const email = resetEmail.value.trim();
-        const newPassword = newPasswordInput.value.trim();
-        const confirmPassword = confirmPasswordInput.value.trim();
+        const email = resetEmail.value.trim().toLowerCase();
+        const newPassword = newPasswordInput.value;
+        const confirmPassword = confirmPasswordInput.value;
 
         if (!email || !newPassword || !confirmPassword) {
             resetError.textContent = 'All fields are required.';
+            resetError.classList.remove('hidden');
+            return;
+        }
+        if (newPassword.length < 8) {
+            resetError.textContent = 'Password must be at least 8 characters.';
             resetError.classList.remove('hidden');
             return;
         }
@@ -187,6 +192,7 @@
             const response = await fetch("{{ route('password.reset.update') }}", {
                 method: 'POST',
                 headers: {
+                    'Accept': 'application/json',
                     'Content-Type': 'application/json',
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
                 },
@@ -200,7 +206,8 @@
             const data = await response.json();
 
             if (!response.ok) {
-                resetError.textContent = data.message || 'Could not reset password.';
+                const detail = data.errors ? Object.values(data.errors).flat().join(' ') : '';
+                resetError.textContent = detail || data.message || 'Could not reset password.';
                 resetError.classList.remove('hidden');
                 return;
             }

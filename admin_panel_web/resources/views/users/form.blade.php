@@ -21,6 +21,17 @@
         @csrf
         @if($user->exists) @method('PUT') @endif
 
+        @if($errors->any())
+            <div class="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-800 shadow-sm">
+                <p class="font-semibold text-rose-900 mb-1">Please fix the following errors:</p>
+                <ul class="list-disc pl-5 space-y-0.5">
+                    @foreach($errors->all() as $error)
+                        <li>{{ $error }}</li>
+                    @endforeach
+                </ul>
+            </div>
+        @endif
+
         <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-4">
             <h2 class="text-sm font-bold text-slate-700 uppercase tracking-wider mb-4 flex items-center gap-2">
                 <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
@@ -29,29 +40,41 @@
 
             <div>
                 <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Full Name <span class="text-rose-500">*</span></label>
-                <input name="name" value="{{ old('name', $user->name) }}" placeholder="e.g. John Doe" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition" required>
+                <input name="name" value="{{ old('name', $user->name) }}" placeholder="e.g. John Doe" class="w-full px-4 py-2.5 bg-slate-50 border {{ $errors->has('name') ? 'border-rose-400' : 'border-slate-200' }} rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition" required>
+                @error('name')
+                    <p class="mt-1 text-xs text-rose-600 font-medium">{{ $message }}</p>
+                @enderror
             </div>
 
             <div>
                 <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Email Address <span class="text-rose-500">*</span></label>
-                <input name="email" type="email" value="{{ old('email', $user->email) }}" placeholder="e.g. user@example.com" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition" required>
+                <input name="email" type="email" value="{{ old('email', $user->email) }}" placeholder="e.g. user@example.com" class="w-full px-4 py-2.5 bg-slate-50 border {{ $errors->has('email') ? 'border-rose-400' : 'border-slate-200' }} rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition" required>
+                @error('email')
+                    <p class="mt-1 text-xs text-rose-600 font-medium">{{ $message }}</p>
+                @enderror
             </div>
 
             <div>
                 <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Assign Role <span class="text-rose-500">*</span></label>
-                <select name="role_id" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition" required>
+                <select name="role_id" class="w-full px-4 py-2.5 bg-slate-50 border {{ $errors->has('role_id') ? 'border-rose-400' : 'border-slate-200' }} rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition" required>
                     <option value="">Select a role...</option>
                     @foreach($roles as $role)
                         <option value="{{ $role->id }}" @selected(old('role_id', $user->role_id)==$role->id)>{{ $role->name }}</option>
                     @endforeach
                 </select>
+                @error('role_id')
+                    <p class="mt-1 text-xs text-rose-600 font-medium">{{ $message }}</p>
+                @enderror
             </div>
 
             <div>
                 <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Password @if($user->exists) <span class="text-slate-400 normal-case font-normal">(leave blank to keep current)</span> @else <span class="text-rose-500">*</span> @endif
+                    Password @if($user->exists) <span class="text-slate-400 normal-case font-normal">(min. 8 characters, leave blank to keep current)</span> @else <span class="text-rose-500">*</span> <span class="text-slate-400 normal-case font-normal">(min. 8 characters)</span> @endif
                 </label>
-                <input name="password" type="password" placeholder="{{ $user->exists ? 'Leave blank to keep password' : 'Set a strong password' }}" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition" @if(!$user->exists) required @endif>
+                <input name="password" type="password" minlength="8" placeholder="{{ $user->exists ? 'Leave blank to keep password' : 'Set a strong password (min. 8 chars)' }}" class="w-full px-4 py-2.5 bg-slate-50 border {{ $errors->has('password') ? 'border-rose-400' : 'border-slate-200' }} rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition" @if(!$user->exists) required @endif>
+                @error('password')
+                    <p class="mt-1 text-xs text-rose-600 font-medium">{{ $message }}</p>
+                @enderror
             </div>
 
             <div class="pt-2">

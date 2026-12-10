@@ -6,10 +6,13 @@ use App\Http\Controllers\Api\CatalogController;
 use App\Http\Controllers\Api\ProcessController;
 use App\Http\Controllers\Api\ShareController;
 use App\Http\Controllers\Api\ShortlistController;
+use App\Http\Controllers\Auth\PasswordResetController;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 
 Route::post('/login', [AuthController::class, 'login']);
+Route::post('/password/reset-update', [PasswordResetController::class, 'update'])->middleware('throttle:5,1');
+Route::post('/password/reset-update', [PasswordResetController::class, 'update'])->middleware('throttle:5,1');
 Route::get('/media/{path}', fn (string $path) => \App\Support\MediaStorage::response($path))
     ->where('path', '.*');
 

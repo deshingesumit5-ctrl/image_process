@@ -56,21 +56,43 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     sessionVersionRef.current += 1;
-    const data = await api.login(email, password);
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const data = await api.login(normalizedEmail, password);
     await saveSession(data.token, data.user);
     setToken(data.token);
     setUser(data.user);
+    return data.user;
+  };
+
+  const updateUserSession = async (nextUser, nextToken = null) => {
+    const activeToken = nextToken || token || (await loadToken());
+    if (activeToken && nextUser) {
+      await saveSession(activeToken, nextUser);
+    }
+    if (nextToken) {
+      setToken(nextToken);
+    }
+    if (nextUser) {
+      setUser(nextUser);
+    }
+    return nextUser;
   };
 
   const logout = async () => {
+    const currentToken = token;
     sessionVersionRef.current += 1;
     await clearSession();
     setToken(null);
     setUser(null);
+    if (currentToken) {
+      api.logout(currentToken).catch(() => {});
+    }
   };
 
   return (
-    <AuthContext.Provider value={{ token, user, login, logout, bootstrapping }}>
+    <AuthContext.Provider
+      value={{ token, user, login, logout, updateUserSession, bootstrapping }}
+    >
       {children}
     </AuthContext.Provider>
   );

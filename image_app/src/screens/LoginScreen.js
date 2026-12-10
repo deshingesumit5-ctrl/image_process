@@ -11,9 +11,11 @@ import {
   View,
 } from 'react-native';
 import { Feather, Ionicons } from '@expo/vector-icons';
+import { api } from '../api';
 import { useAuth } from '../auth';
-import { API_BASE_URL } from '../config';
 import { COLORS, FONT_FAMILY, RADII, SHADOWS } from '../theme';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function LoginScreen() {
   const { login } = useAuth();
@@ -36,23 +38,29 @@ export default function LoginScreen() {
   const [resetBusy, setResetBusy] = useState(false);
 
   const onSubmit = async () => {
-    if (!email.trim() || !password) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !password) {
       setError('Please enter email and password.');
+      return;
+    }
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+      setError('Please enter a valid email address.');
       return;
     }
     try {
       setBusy(true);
       setError('');
-      await login(email.trim(), password);
+      setEmail(normalizedEmail);
+      await login(normalizedEmail, password);
     } catch (e) {
-      setError(e.message);
+      setError(e.message || 'Invalid credentials');
     } finally {
       setBusy(false);
     }
   };
 
   const openForgotPassword = () => {
-    setResetEmail(email);
+    setResetEmail(email.trim().toLowerCase());
     setNewPassword('');
     setConfirmPassword('');
     setResetError('');
@@ -67,8 +75,17 @@ export default function LoginScreen() {
   };
 
   const onSaveReset = async () => {
-    if (!resetEmail.trim() || !newPassword.trim() || !confirmPassword.trim()) {
+    const normalizedEmail = resetEmail.trim().toLowerCase();
+    if (!normalizedEmail || !newPassword || !confirmPassword) {
       setResetError('All fields are required.');
+      return;
+    }
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+      setResetError('Please enter a valid email address.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setResetError('Password must be at least 8 characters.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -80,30 +97,35 @@ export default function LoginScreen() {
       setResetBusy(true);
       setResetError('');
 
-      const response = await fetch(`${API_BASE_URL}/password/reset-update`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: resetEmail.trim(),
-          password: newPassword,
-          password_confirmation: confirmPassword,
-        }),
+      await api.resetPassword({
+        email: normalizedEmail,
+        password: newPassword,
+        password_confirmation: confirmPassword,
       });
-
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.message || 'Could not reset password.');
-      }
-
-      // Auto-fill and log in with the new password
-      setEmail(resetEmail.trim());
-      setPassword(newPassword);
-      closeModal();
-      await login(resetEmail.trim(), newPassword);
     } catch (e) {
-      setResetError(e.message || 'Something went wrong. Please try again.');
-    } finally {
+      setResetError(e.message || 'Could not reset password.');
       setResetBusy(false);
+      return;
+    }
+
+    // Pre-fill new credentials and close modal only after reset succeeds
+    const nextPassword = newPassword;
+    setEmail(normalizedEmail);
+    setPassword(nextPassword);
+    setError('');
+    setResetBusy(false);
+    closeModal();
+
+    try {
+      setBusy(true);
+      await login(normalizedEmail, nextPassword);
+    } catch (loginErr) {
+      setError(
+        loginErr?.message ||
+          'Password updated, but automatic sign-in failed. Please try logging in.',
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -176,6 +198,8 @@ export default function LoginScreen() {
             placeholderTextColor={COLORS.textLight}
             onFocus={() => setPasswordFocused(true)}
             onBlur={() => setPasswordFocused(false)}
+            onSubmitEditing={onSubmit}
+            returnKeyType="go"
             style={styles.input}
           />
           <Pressable
@@ -235,19 +259,23 @@ export default function LoginScreen() {
                 value={resetEmail}
                 onChangeText={setResetEmail}
                 autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
                 placeholder="admin@gmail.com"
                 placeholderTextColor={COLORS.textLight}
                 style={styles.input}
               />
             </View>
 
-            <Text style={styles.label}>New Password *</Text>
+            <Text style={styles.label}>New Password * (min. 8 characters)</Text>
             <View style={styles.inputWrapper}>
               <TextInput
                 value={newPassword}
                 onChangeText={setNewPassword}
                 secureTextEntry={!showNewPassword}
-                placeholder="Enter new password"
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="Enter new password (min. 8 chars)"
                 placeholderTextColor={COLORS.textLight}
                 style={styles.input}
               />
@@ -266,6 +294,8 @@ export default function LoginScreen() {
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
                 secureTextEntry={!showConfirmPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
                 placeholder="Repeat new password"
                 placeholderTextColor={COLORS.textLight}
                 style={styles.input}
