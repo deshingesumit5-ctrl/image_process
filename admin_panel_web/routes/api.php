@@ -12,7 +12,6 @@ use Illuminate\Support\Facades\Storage;
 
 Route::post('/login', [AuthController::class, 'login']);
 Route::post('/password/reset-update', [PasswordResetController::class, 'update'])->middleware('throttle:5,1');
-Route::post('/password/reset-update', [PasswordResetController::class, 'update'])->middleware('throttle:5,1');
 Route::get('/media/{path}', fn (string $path) => \App\Support\MediaStorage::response($path))
     ->where('path', '.*');
 
