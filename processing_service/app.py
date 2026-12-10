@@ -1,3 +1,4 @@
+import gc
 from io import BytesIO
 
 from fastapi import FastAPI, File, Form, UploadFile
@@ -30,6 +31,14 @@ except Exception as e:
 def _open(data: bytes) -> Image.Image:
     img = Image.open(BytesIO(data))
     img = ImageOps.exif_transpose(img)
+    return img.convert("RGBA")
+
+
+def _open_small(data: bytes, max_side: int = 1024) -> Image.Image:
+    img = Image.open(BytesIO(data))
+    img.draft("RGB", (max_side, max_side))
+    img = ImageOps.exif_transpose(img)
+    img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     return img.convert("RGBA")
 
 
@@ -122,11 +131,13 @@ async def remove_bg(
     if rembg_remove is None or _session is None:
         return Response(content=b"rembg not available", status_code=503)
 
-    orig = _limit(_open(raw), 1024)
+    orig = _open_small(raw, 1024)
+    del raw
     # Composite pre-existing transparency on white before segmentation to avoid dark edge halos.
     rgb_for_seg = Image.new("RGBA", orig.size, (255, 255, 255, 255))
     rgb_for_seg.alpha_composite(orig)
     mask = rembg_remove(rgb_for_seg.convert("RGB"), session=_session, only_mask=True)
+    del rgb_for_seg
     if not isinstance(mask, Image.Image):
         mask = Image.open(BytesIO(mask))
     mask = mask.convert("L")
@@ -142,7 +153,12 @@ async def remove_bg(
     )
     orig.putalpha(combined_alpha)
 
-    return Response(content=_png(orig), media_type="image/png")
+    png = _png(orig)
+    del orig, mask, cleaned_alpha, combined_alpha
+    gc.collect()
+    return Response(content=png, media_type="image/png")
+
+
 @app.post("/api/fit-background")
 async def fit_background(
     image: UploadFile = File(None),
