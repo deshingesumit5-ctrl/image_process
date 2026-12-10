@@ -19,6 +19,6 @@ return [
     'image/gif', 'image/bmp', 'image/x-ms-bmp',
     'image/avif', 'image/heic', 'image/heif', 'image/tiff',
 ],
-    'rembg_url' => env('REMBG_URL', 'http://127.0.0.1:8001/remove'),
-    'process_url' => env('PROCESS_URL', 'http://127.0.0.1:8001'),
+    'rembg_url' => env('REMBG_URL', 'https://image-processing-service-1ka9.onrender.com/remove'),
+    'process_url' => env('PROCESS_URL', 'https://image-processing-service-1ka9.onrender.com'),
 ];
