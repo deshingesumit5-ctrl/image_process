@@ -107,12 +107,23 @@ export default function ProductSheet({ items = [], onImagesReady }) {
   };
 
   const sheetW = Math.min(winW - 32, 520);
-  const inner = sheetW - 36;
+  // styles.sheet (padding: 8*2 + border: 1.5*2 = 19) + styles.innerFrame (paddingHorizontal: 10*2 + border: 1.5*2 = 23) = 42px horizontal chrome (+2px rounding margin)
+  const inner = Math.max(120, sheetW - 44);
   const cols = list.length === 1 ? 1 : 2;
   const gap = 12;
   const cardW = cols === 1 ? inner : Math.floor((inner - gap) / 2);
   const cardH = cols === 1 ? Math.round(inner * 0.92) : Math.round(cardW * 1.18);
   const activeIdx = Math.min(heroIdx, list.length - 1);
+
+  const itemRows = [];
+  for (let i = 0; i < list.length; i += cols) {
+    itemRows.push(
+      list.slice(i, i + cols).map((item, offset) => ({
+        item,
+        index: i + offset,
+      }))
+    );
+  }
 
   const { collectionName, designs, rows } = buildDetails(list);
 
@@ -136,45 +147,49 @@ export default function ProductSheet({ items = [], onImagesReady }) {
 
         {/* 2x2 / Dynamic Rounded Product Grid */}
         <View style={[styles.grid, { gap }]}>
-          {list.map((it, i) => {
-            const active = i === activeIdx;
-            const design =
-              it.designNumber || it.product?.design_number || `Design ${i + 1}`;
-            const uri = it.uri || it.url;
-            return (
-              <Pressable
-                key={`${uri}-${i}`}
-                onPress={() => setHeroIdx(i)}
-                style={[styles.itemWrap, { width: cardW }]}
-              >
-                <View
-                  style={[
-                    styles.imgBox,
-                    {
-                      width: cardW,
-                      height: cardH,
-                      borderColor: active && list.length > 1 ? BROWN : LINE,
-                      borderWidth: active && list.length > 1 ? 1.5 : 1,
-                    },
-                  ]}
-                >
-                  <Image
-                    source={{ uri }}
-                    style={{ width: '100%', height: '100%' }}
-                    resizeMode="contain"
-                    onLoadEnd={handleImageLoadEnd}
-                  />
-                </View>
-                {design ? (
-                  <View style={styles.designPill}>
-                    <Text style={styles.designPillText} numberOfLines={1}>
-                      {design}
-                    </Text>
-                  </View>
-                ) : null}
-              </Pressable>
-            );
-          })}
+          {itemRows.map((rowItems, rowIdx) => (
+            <View key={`row-${rowIdx}`} style={[styles.gridRow, { gap }]}>
+              {rowItems.map(({ item: it, index: i }) => {
+                const active = i === activeIdx;
+                const design =
+                  it.designNumber || it.product?.design_number || `Design ${i + 1}`;
+                const uri = it.uri || it.url;
+                return (
+                  <Pressable
+                    key={`${uri}-${i}`}
+                    onPress={() => setHeroIdx(i)}
+                    style={[styles.itemWrap, { width: cardW }]}
+                  >
+                    <View
+                      style={[
+                        styles.imgBox,
+                        {
+                          width: cardW,
+                          height: cardH,
+                          borderColor: active && list.length > 1 ? BROWN : LINE,
+                          borderWidth: active && list.length > 1 ? 1.5 : 1,
+                        },
+                      ]}
+                    >
+                      <Image
+                        source={{ uri }}
+                        style={{ width: '100%', height: '100%' }}
+                        resizeMode="contain"
+                        onLoadEnd={handleImageLoadEnd}
+                      />
+                    </View>
+                    {design ? (
+                      <View style={styles.designPill}>
+                        <Text style={styles.designPillText} numberOfLines={1}>
+                          {design}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
         </View>
 
         {/* Footer Metadata Block */}
@@ -286,13 +301,18 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   grid: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  gridRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     justifyContent: 'center',
+    alignItems: 'flex-start',
   },
   itemWrap: {
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 4,
   },
   imgBox: {
     borderRadius: 16,

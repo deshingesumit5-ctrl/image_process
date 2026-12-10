@@ -72,10 +72,12 @@ export async function restoreApiUrl() {
   try {
     const saved = await AsyncStorage.getItem(API_URL_KEY);
     if (saved) {
-      const isOldLocal = /192\.168\.|localhost|127\.0\.0\.1|10\.0\.2\.2/.test(saved);
-      const isTargetRemote = API_URL.includes("sslip.io");
-      if (!isOldLocal || !isTargetRemote) {
+      const isTargetRemote = /^https:\/\//i.test(API_URL);
+      if (!isTargetRemote || withApi(saved) === withApi(API_URL)) {
         activeApiUrl = withApi(saved);
+      } else {
+        activeApiUrl = withApi(API_URL);
+        AsyncStorage.setItem(API_URL_KEY, activeApiUrl).catch(() => {});
       }
     }
   } catch (e) {}
@@ -113,7 +115,7 @@ export function resolveMediaUrl(url, { corsSafe = false } = {}) {
       const parsed = new URL(trimmed);
       const api = new URL(origin);
       const shouldRewriteHost =
-        ["127.0.0.1", "localhost", "10.0.2.2", "13.233.117.126"].includes(
+        ["127.0.0.1", "localhost", "10.0.2.2", "image-admin-panel-6ib5.onrender.com"].includes(
           parsed.hostname,
         ) || parsed.hostname.startsWith("192.168.");
       if (shouldRewriteHost) {

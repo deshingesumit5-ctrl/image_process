@@ -552,6 +552,34 @@ export default function ProcessWizardScreen({ route, navigation }) {
     };
   };
 
+  const saveBatchAsIndividualRecents = async (assetList = []) => {
+    const rp = route.params?.products || [];
+    const batchTimestamp = new Date().toISOString();
+    const entries = assetList
+      .map((a, idx) => {
+        const url = a?.remoteUrl || a?.uri;
+        if (!url) return null;
+        const itemProduct =
+          a?.product ||
+          rp[idx] ||
+          (rp.length === 1 ? rp[0] : null) ||
+          null;
+        return {
+          id: `${sessionHistoryIdRef.current}-${idx}`,
+          sessionId: sessionHistoryIdRef.current,
+          url,
+          images: [url],
+          image_count: 1,
+          processed_at: batchTimestamp,
+          product: itemProduct,
+        };
+      })
+      .filter(Boolean);
+    if (entries.length) {
+      await saveLocalRecentProcessed(entries);
+    }
+  };
+
   const runProcess = async () => {
     if (!assets.length) {
       Alert.alert('Select images first');
@@ -594,26 +622,7 @@ export default function ProcessWizardScreen({ route, navigation }) {
       }));
       setResult(nextResults);
 
-      const rp = route.params?.products || [];
-      const allBatchUrls = updated
-        .map((a) => a.remoteUrl || a.uri)
-        .filter(Boolean);
-      if (allBatchUrls.length) {
-        const batchProduct =
-          updated.find((a) => a?.product)?.product ||
-          rp[0] ||
-          null;
-        saveLocalRecentProcessed([
-          {
-            id: sessionHistoryIdRef.current,
-            sessionId: sessionHistoryIdRef.current,
-            url: allBatchUrls[0],
-            images: allBatchUrls,
-            image_count: allBatchUrls.length,
-            product: batchProduct,
-          },
-        ]);
-      }
+      await saveBatchAsIndividualRecents(updated);
       setDeletedOutputs({});
       setStep(4);
     } catch (e) {
@@ -654,15 +663,22 @@ export default function ProcessWizardScreen({ route, navigation }) {
         };
         return base;
       });
-      if (processedAsset.remoteUrl || processedAsset.uri) {
-        saveLocalRecentProcessed([
+      const singleUrl = processedAsset.remoteUrl || processedAsset.uri;
+      if (singleUrl) {
+        const rp = route.params?.products || [];
+        const itemProduct =
+          processedAsset?.product ||
+          rp[current] ||
+          (rp.length === 1 ? rp[0] : null) ||
+          null;
+        await saveLocalRecentProcessed([
           {
-            id: sessionHistoryIdRef.current,
+            id: `${sessionHistoryIdRef.current}-${current}`,
             sessionId: sessionHistoryIdRef.current,
-            url: processedAsset.remoteUrl || processedAsset.uri,
-            images: [processedAsset.remoteUrl || processedAsset.uri],
+            url: singleUrl,
+            images: [singleUrl],
             image_count: 1,
-            product: processedAsset?.product || null,
+            product: itemProduct,
           },
         ]);
       }
@@ -708,26 +724,7 @@ export default function ProcessWizardScreen({ route, navigation }) {
         );
         setAssets([...updated]);
       }
-      const allBatchUrls = updated
-        .map((a) => a.remoteUrl || a.uri)
-        .filter(Boolean);
-      if (allBatchUrls.length) {
-        const rp = route.params?.products || [];
-        const batchProduct =
-          updated.find((a) => a?.product)?.product ||
-          rp[0] ||
-          null;
-        saveLocalRecentProcessed([
-          {
-            id: sessionHistoryIdRef.current,
-            sessionId: sessionHistoryIdRef.current,
-            url: allBatchUrls[0],
-            images: allBatchUrls,
-            image_count: allBatchUrls.length,
-            product: batchProduct,
-          },
-        ]);
-      }
+      await saveBatchAsIndividualRecents(updated);
       setResult(updated.map((a) => ({ url: a.remoteUrl || a.uri })));
       showToast(`Applied "${targetBg.name}" to all ${updated.length} images.`);
     } catch (e) {
@@ -902,7 +899,9 @@ export default function ProcessWizardScreen({ route, navigation }) {
       return await renderCatalogCardToDataUrl(itemsToCapture);
     }
     if (!sheetRef.current) throw new Error('Catalogue card is not ready yet.');
-    return await captureRef(sheetRef, { format: 'png', quality: 1 });
+    const uri = await captureRef(sheetRef, { format: 'png', quality: 1 });
+    if (!uri) throw new Error('Could not capture catalogue card.');
+    return uri;
   };
 
   const downloadSelectedToGallery = async () => {

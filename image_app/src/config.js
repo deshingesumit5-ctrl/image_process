@@ -1,4 +1,4 @@
-export const DEFAULT_API_URL = 'https://13.233.117.126.sslip.io/api';
+export const DEFAULT_API_URL = 'https://image-admin-panel-6ib5.onrender.com/api';
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL;
 export const API_BASE_URL = API_URL.replace(/\/api\/?$/, '');

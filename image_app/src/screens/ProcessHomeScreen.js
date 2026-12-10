@@ -276,6 +276,18 @@ export default function ProcessHomeScreen({ navigation }) {
           return row !== item;
         })
       );
+      setSelectedRecentMap((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((k) => {
+          if (
+            (item.id != null && k.startsWith(`${item.id}-`)) ||
+            (item.thumbnail_url && k.endsWith(`-${item.thumbnail_url}`))
+          ) {
+            delete next[k];
+          }
+        });
+        return next;
+      });
       setSelectedItem(null);
       setDeleteConfirmItem(null);
       showToast('Processed image permanently deleted.');
@@ -292,6 +304,9 @@ export default function ProcessHomeScreen({ navigation }) {
     setDeleteConfirmItem(item);
   };
 
+  const getRecentRowKey = (row, idx) =>
+    `${row?.id ?? row?.localId ?? 'recent'}-${row?.thumbnail_url || idx}`;
+
   const toggleSelectRecentRow = (rowKey) => {
     setSelectedRecentMap((prev) => ({
       ...prev,
@@ -300,7 +315,7 @@ export default function ProcessHomeScreen({ navigation }) {
   };
 
   const selectedRecentRows = recent.filter((row, idx) => {
-    const key = `${row.id ?? 'recent'}-${idx}`;
+    const key = getRecentRowKey(row, idx);
     return Boolean(selectedRecentMap[key]);
   });
 
@@ -509,7 +524,7 @@ export default function ProcessHomeScreen({ navigation }) {
         ) : (
           <View style={styles.recentList}>
             {recent.map((row, index) => {
-              const rowKey = `${row.id ?? 'recent'}-${index}`;
+              const rowKey = getRecentRowKey(row, index);
               const isRowChecked = Boolean(selectedRecentMap[rowKey]);
               const thumbUri = resolveMediaUrl(
                 row.thumbnail_url || row.images?.[0]
