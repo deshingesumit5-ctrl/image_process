@@ -12,9 +12,10 @@ class UserController extends Controller
     public function index(Request $request)
     {
         $q = $request->string('q')->toString();
+        $like = \App\Support\MediaStorage::likeOperator();
         $users = User::query()
             ->with('role')
-            ->when($q, fn ($query) => $query->where('name', 'like', "%{$q}%")->orWhere('email', 'like', "%{$q}%"))
+            ->when($q, fn ($query) => $query->where('name', $like, "%{$q}%")->orWhere('email', $like, "%{$q}%"))
             ->latest('id')
             ->paginate(15)
             ->withQueryString();

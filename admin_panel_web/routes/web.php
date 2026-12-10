@@ -14,6 +14,8 @@ use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => redirect()->route('dashboard'));
+Route::get('/storage/{path}', fn (string $path) => \App\Support\MediaStorage::response($path))
+    ->where('path', '.*');
 
 Route::post('/password/reset-update', [App\Http\Controllers\Auth\PasswordResetController::class, 'update'])
     ->name('password.reset.update');

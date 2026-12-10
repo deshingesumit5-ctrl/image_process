@@ -27,11 +27,11 @@ class Category extends Model
     public function getThumbnailUrlAttribute(): ?string
     {
         if ($this->image_path) {
-            return asset('storage/' . $this->image_path);
+            return \App\Support\MediaStorage::url($this->image_path);
         }
         $firstProductImg = $this->products()->with('images')->get()->pluck('images')->flatten()->first();
         if ($firstProductImg) {
-            return asset('storage/' . $firstProductImg->displayPath());
+            return \App\Support\MediaStorage::url($firstProductImg->displayPath());
         }
         return null;
     }

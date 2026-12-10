@@ -5,9 +5,9 @@ namespace App\Services;
 use App\Models\Background;
 use App\Models\ProcessingLog;
 use App\Models\ProductImage;
+use App\Support\MediaStorage;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -23,10 +23,8 @@ class ImageProcessingService
     public function storeUpload(UploadedFile $file, string $folder = 'products/original'): string
     {
         $this->assertValidImage($file);
-        $ext = $file->getClientOriginalExtension() ?: $file->guessExtension() ?: 'png';
-        $name = Str::uuid().'.'.$ext;
 
-        return $file->storeAs($folder, $name, 'public');
+        return MediaStorage::storeUploaded($file, $folder);
     }
 
     public function fitBackground(UploadedFile $file, string $orientation): array
@@ -35,9 +33,6 @@ class ImageProcessingService
         $dims = $this->dimensions($orientation);
         $name = Str::uuid().'.png';
         $relative = 'backgrounds/'.$name;
-        $abs = Storage::disk('public')->path($relative);
-
-        Storage::disk('public')->makeDirectory('backgrounds');
 
         try {
             $base = rtrim((string) config('images.process_url'), '/');
@@ -48,7 +43,7 @@ class ImageProcessingService
                     'height' => $dims['height'],
                 ]);
             if ($response->successful() && $response->body()) {
-                file_put_contents($abs, $response->body());
+                MediaStorage::put($relative, $response->body());
 
                 return [
                     'path' => $relative,
@@ -60,10 +55,10 @@ class ImageProcessingService
             // Fall through to raw store when the Python service is offline.
         }
 
-        $file->storeAs('backgrounds', $name, 'public');
+        $stored = MediaStorage::storeUploaded($file, 'backgrounds', $name);
 
         return [
-            'path' => $relative,
+            'path' => $stored,
             'width' => $dims['width'],
             'height' => $dims['height'],
         ];
@@ -93,7 +88,7 @@ class ImageProcessingService
         $cutout = $this->removeBackground($image->original_path);
         $composite = $this->composite($cutout, $background);
 
-        Storage::disk('public')->put($composite['path'], $composite['bytes']);
+        MediaStorage::put($composite['path'], $composite['bytes']);
         @unlink($cutout);
 
         $image->update([
@@ -117,8 +112,7 @@ class ImageProcessingService
         $original = $this->storeUpload($file, 'processing/original');
         $tmp = $this->removeBackground($original);
         $relative = 'processing/cutout/'.Str::uuid().'.png';
-        Storage::disk('public')->makeDirectory('processing/cutout');
-        Storage::disk('public')->put($relative, file_get_contents($tmp) ?: '');
+        MediaStorage::put($relative, file_get_contents($tmp) ?: '');
         @unlink($tmp);
 
         return [
@@ -141,13 +135,17 @@ class ImageProcessingService
             // Copy to a temp file: composite() callers @unlink the cutout,
             // and we must not delete the stored original.
             $cutout = sys_get_temp_dir().DIRECTORY_SEPARATOR.Str::uuid().'.png';
-            copy(Storage::disk('public')->path($original), $cutout);
+            $bytes = MediaStorage::get($original);
+            if ($bytes === null) {
+                throw new RuntimeException('Stored original cutout not found.');
+            }
+            file_put_contents($cutout, $bytes);
         } else {
             $cutout = $this->removeBackground($original);
         }
 
         $composite = $this->composite($cutout, $background, $orientation);
-        Storage::disk('public')->put($composite['path'], $composite['bytes']);
+        MediaStorage::put($composite['path'], $composite['bytes']);
         @unlink($cutout);
 
         ProcessingLog::query()->create([
@@ -166,11 +164,13 @@ class ImageProcessingService
 
     private function removeBackground(string $relativePath): string
     {
-        $abs = Storage::disk('public')->path($relativePath);
         $url = (string) config('images.rembg_url');
         $tmp = sys_get_temp_dir().DIRECTORY_SEPARATOR.Str::uuid().'.png';
-        $contents = file_get_contents($abs);
-        $filename = basename($abs);
+        $contents = MediaStorage::get($relativePath);
+        if ($contents === null) {
+            throw new RuntimeException('Source image not found in storage.');
+        }
+        $filename = basename($relativePath);
 
         try {
             $response = Http::timeout(180)
@@ -218,15 +218,17 @@ class ImageProcessingService
     {
         $orientation = $orientation ?: $background->orientation;
         $dims = $this->dimensions($orientation);
-        $bgAbs = Storage::disk('public')->path($background->image_path);
         $name = 'products/processed/'.Str::uuid().'.png';
-        Storage::disk('public')->makeDirectory('products/processed');
 
         try {
+            $bgBytes = MediaStorage::get($background->image_path);
+            if ($bgBytes === null) {
+                throw new RuntimeException('Background asset not found in storage.');
+            }
             $base = rtrim((string) config('images.process_url'), '/');
             $response = Http::timeout(180)
                 ->attach('cutout', file_get_contents($cutoutPath), 'cutout.png')
-                ->attach('background', file_get_contents($bgAbs), 'bg.png')
+                ->attach('background', $bgBytes, 'bg.png')
                 ->post($base.'/composite', [
                     'width' => $dims['width'],
                     'height' => $dims['height'],

@@ -184,7 +184,7 @@
                         @forelse($products as $index => $product)
                             @php
                                 $allImages = $product->images ?? collect();
-                                $allImageUrls = $allImages->map(fn($im) => asset('storage/' . $im->displayPath()))->values()->all();
+                                $allImageUrls = $allImages->map(fn($im) => \App\Support\MediaStorage::url($im->displayPath()))->values()->all();
                                 $pCode = $product->resolvedProductCode();
                                 $colorsList = $product->colorsList();
                             @endphp

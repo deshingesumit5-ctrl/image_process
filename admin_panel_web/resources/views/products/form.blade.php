@@ -131,7 +131,7 @@
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
                     @foreach($product->images as $image)
                         <div class="rounded-xl border border-slate-200 p-2 relative group bg-slate-50">
-                            <img src="{{ asset('storage/'.$image->displayPath()) }}" class="h-36 w-full rounded-lg object-cover">
+                            <img src="{{ \App\Support\MediaStorage::url($image->displayPath()) }}" class="h-36 w-full rounded-lg object-cover">
                             <div class="mt-2 text-right">
                                 <a href="{{ route('products.images.destroy', [$product, $image]) }}" 
                                    onclick="event.preventDefault(); if(confirm('Delete image?')) document.getElementById('del-img-{{ $image->id }}').submit();" 

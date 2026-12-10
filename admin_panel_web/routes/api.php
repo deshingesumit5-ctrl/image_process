@@ -10,14 +10,8 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 
 Route::post('/login', [AuthController::class, 'login']);
-Route::get('/media/{path}', function (string $path) {
-    abort_if(str_contains($path, '..'), 404);
-    abort_unless(Storage::disk('public')->exists($path), 404);
-
-    return response()->file(Storage::disk('public')->path($path), [
-        'Access-Control-Allow-Origin' => '*',
-    ]);
-})->where('path', '.*');
+Route::get('/media/{path}', fn (string $path) => \App\Support\MediaStorage::response($path))
+    ->where('path', '.*');
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);

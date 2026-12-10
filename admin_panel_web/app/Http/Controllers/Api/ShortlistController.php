@@ -27,7 +27,7 @@ class ShortlistController extends Controller
                     'product_image_id' => $item->product_image_id,
                     'name' => $product?->name,
                     'design_number' => $product?->design_number,
-                    'thumbnail' => $image ? asset('storage/'.$image->displayPath()) : null,
+                    'thumbnail' => $image ? \App\Support\MediaStorage::url($image->displayPath()) : null,
                 ];
             }),
         ]);

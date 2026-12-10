@@ -13,8 +13,9 @@ class BackgroundController extends Controller
     {
         $q = $request->string('q')->toString();
         $orientation = $request->string('orientation')->toString();
+        $like = \App\Support\MediaStorage::likeOperator();
         $backgrounds = Background::query()
-            ->when($q, fn ($query) => $query->where('name', 'like', "%{$q}%")->orWhere('category_type', 'like', "%{$q}%"))
+            ->when($q, fn ($query) => $query->where('name', $like, "%{$q}%")->orWhere('category_type', $like, "%{$q}%"))
             ->when($orientation, fn ($query) => $query->where('orientation', $orientation))
             ->latest('id')
             ->paginate(12)
@@ -68,7 +69,7 @@ class BackgroundController extends Controller
 
     public function destroy(Background $background)
     {
-        Storage::disk('public')->delete($background->image_path);
+        \App\Support\MediaStorage::delete($background->image_path);
         $background->delete();
 
         return redirect()->route('backgrounds.index')->with('success', 'Background deleted.');

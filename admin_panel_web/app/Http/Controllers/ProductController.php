@@ -24,15 +24,16 @@ class ProductController extends Controller
             $perPage = 10;
         }
 
+        $like = \App\Support\MediaStorage::likeOperator();
         $products = Product::query()
             ->with(['category', 'subCategory', 'images', 'sizes'])
-            ->when($q, function ($query) use ($q) {
-                $query->where(function ($inner) use ($q) {
-                    $inner->where('name', 'like', "%{$q}%")
-                        ->orWhere('design_number', 'like', "%{$q}%")
-                        ->orWhere('barcode', 'like', "%{$q}%")
-                        ->orWhere('colour', 'like', "%{$q}%")
-                        ->when(Product::hasProductCodeColumn(), fn($c) => $c->orWhere('product_code', 'like', "%{$q}%"));
+            ->when($q, function ($query) use ($q, $like) {
+                $query->where(function ($inner) use ($q, $like) {
+                    $inner->where('name', $like, "%{$q}%")
+                        ->orWhere('design_number', $like, "%{$q}%")
+                        ->orWhere('barcode', $like, "%{$q}%")
+                        ->orWhere('colour', $like, "%{$q}%")
+                        ->when(Product::hasProductCodeColumn(), fn($c) => $c->orWhere('product_code', $like, "%{$q}%"));
                 });
             })
             ->when($categoryId, fn($query) => $query->where('category_id', $categoryId))
@@ -110,7 +111,7 @@ class ProductController extends Controller
     public function destroyImage(Product $product, ProductImage $image)
     {
         abort_unless($image->product_id === $product->id, 404);
-        Storage::disk('public')->delete(array_filter([$image->original_path, $image->processed_path]));
+        \App\Support\MediaStorage::delete(array_filter([$image->original_path, $image->processed_path]));
         $image->delete();
 
         return back()->with('success', 'Image deleted.');

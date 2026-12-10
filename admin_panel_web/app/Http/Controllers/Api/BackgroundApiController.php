@@ -27,7 +27,7 @@ class BackgroundApiController extends Controller
                 'orientation' => $bg->orientation,
                 'width' => $bg->width,
                 'height' => $bg->height,
-                'url' => asset('storage/'.$bg->image_path),
+                'url' => \App\Support\MediaStorage::url($bg->image_path),
             ]);
 
         return response()->json(['data' => $items]);

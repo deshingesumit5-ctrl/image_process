@@ -14,9 +14,10 @@ class CatalogController extends Controller
 {
     public function categories(Request $request)
     {
+        $like = \App\Support\MediaStorage::likeOperator();
         $items = Category::query()
             ->where('status', true)
-            ->when($request->filled('q'), fn ($q) => $q->where('name', 'like', '%'.$request->q.'%'))
+            ->when($request->filled('q'), fn ($q) => $q->where('name', $like, '%'.$request->q.'%'))
             ->orderBy('name')
             ->paginate(30);
 
@@ -25,10 +26,11 @@ class CatalogController extends Controller
 
     public function subCategories(Request $request, Category $category)
     {
+        $like = \App\Support\MediaStorage::likeOperator();
         $items = SubCategory::query()
             ->where('category_id', $category->id)
             ->where('status', true)
-            ->when($request->filled('q'), fn ($q) => $q->where('name', 'like', '%'.$request->q.'%'))
+            ->when($request->filled('q'), fn ($q) => $q->where('name', $like, '%'.$request->q.'%'))
             ->orderBy('name')
             ->paginate(30);
 
@@ -37,19 +39,20 @@ class CatalogController extends Controller
 
     public function products(Request $request)
     {
+        $like = \App\Support\MediaStorage::likeOperator();
         $items = Product::query()
             ->with(['category', 'subCategory', 'sizes', 'images'])
             ->where('status', true)
             ->when($request->filled('category_id'), fn ($q) => $q->where('category_id', $request->category_id))
             ->when($request->filled('sub_category_id'), fn ($q) => $q->where('sub_category_id', $request->sub_category_id))
-            ->when($request->filled('q'), function ($q) use ($request) {
+            ->when($request->filled('q'), function ($q) use ($request, $like) {
                 $term = $request->q;
-                $q->where(function ($inner) use ($term) {
-                    $inner->where('name', 'like', "%{$term}%")
-                        ->orWhere('design_number', 'like', "%{$term}%")
-                        ->orWhere('barcode', 'like', "%{$term}%")
-                        ->when(Product::hasProductCodeColumn(), fn ($c) => $c->orWhere('product_code', 'like', "%{$term}%"))
-                        ->orWhereHas('sizes', fn ($s) => $s->where('size', 'like', "%{$term}%"));
+                $q->where(function ($inner) use ($term, $like) {
+                    $inner->where('name', $like, "%{$term}%")
+                        ->orWhere('design_number', $like, "%{$term}%")
+                        ->orWhere('barcode', $like, "%{$term}%")
+                        ->when(Product::hasProductCodeColumn(), fn ($c) => $c->orWhere('product_code', $like, "%{$term}%"))
+                        ->orWhereHas('sizes', fn ($s) => $s->where('size', $like, "%{$term}%"));
                 });
             })
             ->latest('id')
@@ -203,8 +206,8 @@ class CatalogController extends Controller
             'sizes' => $product->sizes->map->only(['id', 'size', 'rate']),
             'images' => $product->images->map(fn ($img) => [
                 'id' => $img->id,
-                'url' => asset('storage/'.$img->displayPath()),
-                'original_url' => asset('storage/'.$img->original_path),
+                'url' => \App\Support\MediaStorage::url($img->displayPath()),
+                'original_url' => \App\Support\MediaStorage::url($img->original_path),
                 'is_processed' => $img->is_processed,
             ]),
         ];

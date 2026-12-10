@@ -13,7 +13,7 @@ return [
     |
     */
 
-    'default' => env('FILESYSTEM_DISK', 'local'),
+    'default' => env('FILESYSTEM_DISK', (env('BUCKET_NAME') || env('S3_BUCKET') || env('AWS_BUCKET')) ? 's3' : 'local'),
 
     /*
     |--------------------------------------------------------------------------
@@ -33,7 +33,7 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],
@@ -51,13 +51,16 @@ return [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),
             'secret' => env('AWS_SECRET_ACCESS_KEY'),
-            'region' => env('AWS_DEFAULT_REGION'),
-            'bucket' => env('AWS_BUCKET'),
+            'region' => env('AWS_DEFAULT_REGION', env('AWS_REGION', 'ap-southeast-1')),
+            'bucket' => env('AWS_BUCKET', env('S3_BUCKET', env('BUCKET_NAME', env('AWS_S3_BUCKET')))),
             'url' => env('AWS_URL'),
-            'endpoint' => env('AWS_ENDPOINT'),
-            'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
-            'throw' => false,
-            'report' => false,
+            'endpoint' => env('AWS_ENDPOINT', env('AWS_ENDPOINT_URL_S3', env('S3_ENDPOINT'))),
+            'use_path_style_endpoint' => filter_var(
+                env('AWS_USE_PATH_STYLE_ENDPOINT', env('AWS_S3_FORCE_PATH_STYLE', env('S3_FORCE_PATH_STYLE', true))),
+                FILTER_VALIDATE_BOOLEAN
+            ),
+            'throw' => true,
+            'report' => true,
         ],
 
     ],

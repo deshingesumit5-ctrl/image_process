@@ -19,10 +19,11 @@ class SubCategoryController extends Controller
             $perPage = 10;
         }
 
+        $like = \App\Support\MediaStorage::likeOperator();
         $subCategories = SubCategory::query()
             ->with('category')
             ->withCount('products')
-            ->when($q, fn ($query) => $query->where('name', 'like', "%{$q}%"))
+            ->when($q, fn ($query) => $query->where('name', $like, "%{$q}%"))
             ->when($categoryId, fn ($query) => $query->where('category_id', $categoryId))
             ->when($status !== null && $status !== '', fn ($query) => $query->where('status', (bool)$status))
             ->orderBy('display_order', 'asc')
@@ -57,7 +58,7 @@ class SubCategoryController extends Controller
         $data['display_order'] = $data['display_order'] ?? 1;
 
         if ($request->hasFile('image')) {
-            $data['image_path'] = $request->file('image')->store('sub-categories', 'public');
+            $data['image_path'] = \App\Support\MediaStorage::storeUploaded($request->file('image'), 'sub-categories');
         }
 
         SubCategory::query()->create($data);
@@ -88,9 +89,9 @@ class SubCategoryController extends Controller
 
         if ($request->hasFile('image')) {
             if ($sub_category->image_path) {
-                Storage::disk('public')->delete($sub_category->image_path);
+                \App\Support\MediaStorage::delete($sub_category->image_path);
             }
-            $data['image_path'] = $request->file('image')->store('sub-categories', 'public');
+            $data['image_path'] = \App\Support\MediaStorage::storeUploaded($request->file('image'), 'sub-categories');
         }
 
         $sub_category->update($data);
@@ -101,7 +102,7 @@ class SubCategoryController extends Controller
     public function destroy(SubCategory $sub_category)
     {
         if ($sub_category->image_path) {
-            Storage::disk('public')->delete($sub_category->image_path);
+            \App\Support\MediaStorage::delete($sub_category->image_path);
         }
         $sub_category->delete();
 

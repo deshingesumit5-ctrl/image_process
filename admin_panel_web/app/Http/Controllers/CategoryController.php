@@ -17,9 +17,10 @@ class CategoryController extends Controller
             $perPage = 10;
         }
 
+        $like = \App\Support\MediaStorage::likeOperator();
         $categories = Category::query()
             ->withCount(['subCategories', 'products'])
-            ->when($q, fn ($query) => $query->where('name', 'like', "%{$q}%"))
+            ->when($q, fn ($query) => $query->where('name', $like, "%{$q}%"))
             ->when($status !== null && $status !== '', fn ($query) => $query->where('status', (bool)$status))
             ->orderBy('display_order', 'asc')
             ->latest('id')
@@ -47,7 +48,7 @@ class CategoryController extends Controller
         $data['display_order'] = $data['display_order'] ?? 1;
 
         if ($request->hasFile('image')) {
-            $data['image_path'] = $request->file('image')->store('categories', 'public');
+            $data['image_path'] = \App\Support\MediaStorage::storeUploaded($request->file('image'), 'categories');
         }
 
         Category::query()->create($data);
@@ -74,9 +75,9 @@ class CategoryController extends Controller
 
         if ($request->hasFile('image')) {
             if ($category->image_path) {
-                Storage::disk('public')->delete($category->image_path);
+                \App\Support\MediaStorage::delete($category->image_path);
             }
-            $data['image_path'] = $request->file('image')->store('categories', 'public');
+            $data['image_path'] = \App\Support\MediaStorage::storeUploaded($request->file('image'), 'categories');
         }
 
         $category->update($data);
@@ -87,7 +88,7 @@ class CategoryController extends Controller
     public function destroy(Category $category)
     {
         if ($category->image_path) {
-            Storage::disk('public')->delete($category->image_path);
+            \App\Support\MediaStorage::delete($category->image_path);
         }
         $category->delete();
 

@@ -14,7 +14,7 @@
             @foreach($product->images as $image)
                 <label class="block rounded-xl border p-2">
                     <input type="checkbox" name="image_ids[]" value="{{ $image->id }}" checked>
-                    <img src="{{ asset('storage/'.$image->displayPath()) }}" class="mt-2 h-28 w-full object-cover">
+                    <img src="{{ \App\Support\MediaStorage::url($image->displayPath()) }}" class="mt-2 h-28 w-full object-cover">
                 </label>
             @endforeach
         </div>

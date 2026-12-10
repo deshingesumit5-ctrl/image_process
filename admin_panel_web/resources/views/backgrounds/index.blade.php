@@ -33,7 +33,7 @@
             this.categoryType = bg.category_type || '';
             this.orientation = bg.orientation || 'vertical';
             this.status = Boolean(bg.status);
-            this.previewUrl = bg.image_path ? '{{ asset('storage') }}/' + bg.image_path : null;
+            this.previewUrl = bg.image_path ? '{{ url('api/media') }}/' + String(bg.image_path).replace(/^\/+/, '') : null;
             this.showModal = true;
         }
     }">
@@ -106,7 +106,7 @@
                                 </td>
                                 <td class="px-6 py-4">
                                     @if($bg->image_path)
-                                        <img src="{{ asset('storage/'.$bg->image_path) }}" alt="{{ $bg->name }}" class="w-11 h-11 rounded-xl object-cover border border-slate-200 shadow-sm">
+                                        <img src="{{ \App\Support\MediaStorage::url($bg->image_path) }}" alt="{{ $bg->name }}" class="w-11 h-11 rounded-xl object-cover border border-slate-200 shadow-sm">
                                     @else
                                         <div class="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 font-bold text-sm">
                                             {{ strtoupper(substr($bg->name, 0, 2)) }}

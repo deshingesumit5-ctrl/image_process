@@ -20,7 +20,7 @@ class ShareController extends Controller
         $products = Product::query()->with(['sizes', 'images'])->whereIn('id', $data['product_ids'])->get();
         $text = $products->map(fn (Product $p) => $captions->forProduct($p))->implode("\n\n");
         $images = $products->flatMap(function (Product $product) {
-            return $product->images->map(fn ($img) => asset('storage/'.$img->displayPath()));
+            return $product->images->map(fn ($img) => \App\Support\MediaStorage::url($img->displayPath()));
         })->values();
 
         return response()->json([
