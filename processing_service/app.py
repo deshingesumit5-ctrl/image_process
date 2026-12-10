@@ -13,8 +13,8 @@ _session = None
 _model_name = None
 try:
     from rembg import remove as rembg_remove, new_session
-    _preferred = os.getenv("REMBG_MODEL", "birefnet-general-lite")
-    for _candidate in dict.fromkeys([_preferred, "birefnet-general-lite", "isnet-general-use", "u2net"]):
+    _preferred = os.getenv("REMBG_MODEL", "u2netp")
+    for _candidate in dict.fromkeys([_preferred, "u2netp"]):
         try:
             _session = new_session(_candidate)
             _model_name = _candidate
@@ -119,11 +119,10 @@ async def remove_bg(
     if upload is None:
         return Response(content=b"", status_code=400)
     raw = await upload.read()
-
     if rembg_remove is None or _session is None:
         return Response(content=b"rembg not available", status_code=503)
 
-        orig = _limit(_open(raw), 1600)
+    orig = _limit(_open(raw), 1024)
     # Composite pre-existing transparency on white before segmentation to avoid dark edge halos.
     rgb_for_seg = Image.new("RGBA", orig.size, (255, 255, 255, 255))
     rgb_for_seg.alpha_composite(orig)

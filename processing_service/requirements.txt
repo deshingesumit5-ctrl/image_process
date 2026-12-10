@@ -1,7 +1,8 @@
 fastapi
 uvicorn
+rembg
+onnxruntime
 python-multipart
-rembg[cpu]
+pillow
 numpy
 scipy
-pillow
