@@ -253,7 +253,7 @@ export default function LoginScreen() {
               </Pressable>
             </View>
 
-            <Text style={styles.label}>Email Address *</Text>
+            <Text style={styles.label}>Email Address <Text style={{ color: 'red' }}>*</Text></Text>
             <View style={styles.inputWrapper}>
               <TextInput
                 value={resetEmail}
@@ -267,7 +267,7 @@ export default function LoginScreen() {
               />
             </View>
 
-            <Text style={styles.label}>New Password * (min. 8 characters)</Text>
+            <Text style={styles.label}>New Password <Text style={{ color: 'red' }}>*</Text> </Text>
             <View style={styles.inputWrapper}>
               <TextInput
                 value={newPassword}
@@ -288,7 +288,7 @@ export default function LoginScreen() {
               </Pressable>
             </View>
 
-            <Text style={styles.label}>Confirm New Password *</Text>
+            <Text style={styles.label}>Confirm New Password <Text style={{ color: 'red' }}>*</Text></Text>
             <View style={styles.inputWrapper}>
               <TextInput
                 value={confirmPassword}
