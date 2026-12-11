@@ -302,7 +302,7 @@
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
           if (!data || !data.csrf_token) return;
-          var meta = document.querySelector('meta[name="csrf-token"]');
+          var meta = document.querySelector('meta[name=csrf-token]');
           if (meta) meta.setAttribute('content', data.csrf_token);
           document.querySelectorAll('input[name="_token"]').forEach(function (el) {
             el.value = data.csrf_token;

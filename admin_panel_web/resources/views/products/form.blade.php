@@ -312,7 +312,7 @@
                 pendingSavedReplace = null;
                 const fd = new FormData();
                 fd.append('image', file);
-                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                const csrf = document.querySelector('meta[name=csrf-token]')?.content || '';
                 try {
                     const res = await fetch(`{{ url('products') }}/${productId}/images/${imageId}/replace`, {
                         method: 'POST',

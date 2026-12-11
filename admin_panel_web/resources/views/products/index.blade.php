@@ -129,7 +129,7 @@
                 if (!existing || !existing.id) return;
                 const formData = new FormData();
                 formData.append('image', file);
-                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                const csrf = document.querySelector('meta[name=csrf-token]')?.content || '';
                 try {
                     const res = await fetch('{{ url('products') }}/' + this.prodId + '/images/' + existing.id + '/replace', {
                         method: 'POST',
@@ -157,7 +157,7 @@
             const existing = this.existingImages[idx];
             if (!existing || !existing.id || !this.prodId) return;
             if (!confirm('Delete this image?')) return;
-            const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            const csrf = document.querySelector('meta[name=csrf-token]')?.content || '';
             try {
                 const res = await fetch('{{ url('products') }}/' + this.prodId + '/images/' + existing.id, {
                     method: 'DELETE',
