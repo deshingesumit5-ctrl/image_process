@@ -908,7 +908,14 @@ async function compressWebBlobIfNeeded(blob) {
 
 export async function appendImageFile(form, uri, index = 0) {
   if (Platform.OS === "web") {
-    const response = await fetch(uri);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    let response;
+    try {
+      response = await fetch(uri, { signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
     if (!response.ok) throw new Error("Could not read this image for upload.");
     const rawBlob = await response.blob();
     if (!rawBlob.type || !rawBlob.type.startsWith("image/")) {

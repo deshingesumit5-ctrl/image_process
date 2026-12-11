@@ -330,6 +330,8 @@ export function ProductCard({
   onPress,
   onLongPress,
   onDetailPress,
+  onRenamePress,
+  onViewPress,
   width,
   style,
 }) {
@@ -339,6 +341,8 @@ export function ProductCard({
   useEffect(() => {
     setImgError(false);
   }, [resolvedUrl]);
+
+  const hasActions = Boolean(onDetailPress || onRenamePress || onViewPress);
 
   return (
     <Pressable
@@ -408,26 +412,69 @@ export function ProductCard({
         <Text style={styles.prodName} numberOfLines={1}>
           {name}
         </Text>
-        <View style={styles.prodMetaRow}>
-          {designNumber || productCode ? (
-            <Text style={styles.prodDesign} numberOfLines={1}>
-              {[productCode, designNumber].filter(Boolean).join(' · ')}
-            </Text>
-          ) : (
-            <View />
-          )}
-          {onDetailPress ? (
-            <Pressable
-              onPress={(e) => {
-                e?.stopPropagation?.();
-                onDetailPress();
-              }}
-              hitSlop={8}
-            >
-              <Text style={styles.prodDetailLink}>Details</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        {designNumber || productCode ? (
+          <Text style={styles.prodDesign} numberOfLines={1}>
+            {[productCode, designNumber].filter(Boolean).join(' · ')}
+          </Text>
+        ) : null}
+        {hasActions ? (
+          <View style={styles.prodActionsRow}>
+            {onDetailPress ? (
+              <Pressable
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  onDetailPress();
+                }}
+                hitSlop={4}
+                style={({ pressed }) => [
+                  styles.prodActionBtn,
+                  styles.prodActionDetail,
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <Text style={[styles.prodActionText, { color: COLORS.primaryText }]}>
+                  Details
+                </Text>
+              </Pressable>
+            ) : null}
+            {onRenamePress ? (
+              <Pressable
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  onRenamePress();
+                }}
+                hitSlop={4}
+                style={({ pressed }) => [
+                  styles.prodActionBtn,
+                  styles.prodActionRename,
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <Text style={[styles.prodActionText, { color: '#92400E' }]}>
+                  Rename
+                </Text>
+              </Pressable>
+            ) : null}
+            {onViewPress ? (
+              <Pressable
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  onViewPress();
+                }}
+                hitSlop={4}
+                style={({ pressed }) => [
+                  styles.prodActionBtn,
+                  styles.prodActionView,
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <Text style={[styles.prodActionText, { color: '#1D4ED8' }]}>
+                  View
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -806,28 +853,48 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   prodName: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
     color: COLORS.textDark,
     fontFamily: FONT_FAMILY,
-  },
-  prodMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 3,
-    gap: 6,
   },
   prodDesign: {
     fontSize: 11,
     color: COLORS.textMuted,
     fontFamily: FONT_FAMILY,
-    flex: 1,
+    marginTop: 2,
   },
-  prodDetailLink: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.primaryText,
+  prodActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  prodActionBtn: {
+    flexGrow: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 34,
+  },
+  prodActionDetail: {
+    backgroundColor: COLORS.primaryLight,
+    borderColor: COLORS.primaryBorder,
+  },
+  prodActionRename: {
+    backgroundColor: COLORS.tilePeach,
+    borderColor: '#F3D0A4',
+  },
+  prodActionView: {
+    backgroundColor: COLORS.tileBlue,
+    borderColor: '#BFDBFE',
+  },
+  prodActionText: {
+    fontSize: 13.5,
+    fontWeight: '800',
     fontFamily: FONT_FAMILY,
   },
   stepperWrap: {

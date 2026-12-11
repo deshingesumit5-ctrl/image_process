@@ -28,6 +28,14 @@ Route::middleware('guest')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [LoginController::class, 'logout'])->name('logout');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/session/keep-alive', function (\Illuminate\Http\Request $request) {
+        $request->session()->put('_keep_alive_at', now()->timestamp);
+
+        return response()->json([
+            'ok' => true,
+            'csrf_token' => csrf_token(),
+        ]);
+    })->name('session.keep-alive');
 
     Route::middleware('module:category')->group(function () {
         Route::get('/category', fn () => redirect()->route('categories.index'));
@@ -45,6 +53,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/product', fn () => redirect()->route('products.index'));
         Route::resource('products', ProductController::class)->except('show');
         Route::delete('products/{product}/images/{image}', [ProductController::class, 'destroyImage'])->name('products.images.destroy');
+        Route::post('products/{product}/images/{image}/replace', [ProductController::class, 'replaceImage'])->name('products.images.replace');
         Route::get('products/{product}/process', [AdminProcessController::class, 'create'])->name('products.process');
         Route::post('products/{product}/process', [AdminProcessController::class, 'store'])->name('products.process.store');
     });

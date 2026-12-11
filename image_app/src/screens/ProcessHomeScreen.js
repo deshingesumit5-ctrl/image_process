@@ -66,6 +66,7 @@ export default function ProcessHomeScreen({ navigation }) {
   const [selectedItem, setSelectedItem] = useState(null);
   const [selectedRecentMap, setSelectedRecentMap] = useState({});
   const [deleteConfirmItem, setDeleteConfirmItem] = useState(null);
+  const [bulkDeleteConfirmItems, setBulkDeleteConfirmItems] = useState(null);
   const [productModalTarget, setProductModalTarget] = useState(null);
   const [fullScreenItem, setFullScreenItem] = useState(null);
   const [actionBusy, setActionBusy] = useState(null); // 'share' | 'download' | null
@@ -111,6 +112,31 @@ export default function ProcessHomeScreen({ navigation }) {
       };
     }, [token])
   );
+
+  const takeCameraPhoto = async () => {
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        showToast('Allow camera permission to take a photo.', 'error');
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({
+        quality: 1,
+        mediaTypes: ['images'],
+      });
+      if (result.canceled || !result.assets?.length) return;
+      navigation.navigate('ProcessWizard', {
+        assets: result.assets.map((asset) => ({
+          uri: asset.uri,
+          width: asset.width,
+          height: asset.height,
+        })),
+        step: 1,
+      });
+    } catch (e) {
+      showToast(e?.message || 'Could not open camera.', 'error');
+    }
+  };
 
   const pickGallery = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -304,6 +330,65 @@ export default function ProcessHomeScreen({ navigation }) {
     setDeleteConfirmItem(item);
   };
 
+  const executeDeleteBulkRecent = async (itemsToDelete = []) => {
+    if (!itemsToDelete.length) return;
+    setActionBusy('delete');
+    try {
+      const deleteSet = new Set(itemsToDelete);
+      const remainingAfter = recent.filter((row) => !deleteSet.has(row));
+      const backendIdsToDelete = new Set();
+
+      itemsToDelete.forEach((item) => {
+        const numericBackendId =
+          item?.backendId && /^\d+$/.test(String(item.backendId))
+            ? String(item.backendId)
+            : item?.id !== undefined &&
+                item?.id !== null &&
+                !String(item.id).startsWith('local-') &&
+                /^\d+$/.test(String(item.id))
+              ? String(item.id)
+              : null;
+        if (numericBackendId) {
+          const stillReferenced = remainingAfter.some(
+            (r) =>
+              String(r?.backendId || '') === numericBackendId ||
+              String(r?.id || '') === numericBackendId
+          );
+          if (!stillReferenced) {
+            backendIdsToDelete.add(numericBackendId);
+          }
+        }
+      });
+
+      if (token) {
+        for (const bId of backendIdsToDelete) {
+          try {
+            await api.deleteRecentProcess(token, bId);
+          } catch (err) {
+            if (err?.status !== 404) {
+              throw err;
+            }
+          }
+        }
+      }
+
+      for (const item of itemsToDelete) {
+        await removeLocalRecentProcessed(item);
+      }
+
+      setRecent((prev) => prev.filter((row) => !deleteSet.has(row)));
+      setSelectedRecentMap({});
+      setBulkDeleteConfirmItems(null);
+      showToast(
+        `Deleted ${itemsToDelete.length} selected ${itemsToDelete.length === 1 ? 'image' : 'images'}.`
+      );
+    } catch (e) {
+      showToast(e?.message || 'Could not delete selected images.', 'error');
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
   const getRecentRowKey = (row, idx) =>
     `${row?.id ?? row?.localId ?? 'recent'}-${row?.thumbnail_url || idx}`;
 
@@ -435,6 +520,26 @@ export default function ProcessHomeScreen({ navigation }) {
         {/* Source Cards */}
         <View style={[styles.cardsRow, isDesktop && { flexDirection: 'row' }]}>
           <Pressable
+            onPress={takeCameraPhoto}
+            style={({ pressed }) => [
+              styles.sourceCard,
+              isDesktop && { flex: 1 },
+              pressed && { opacity: 0.88 },
+            ]}
+          >
+            <View style={[styles.sourceIcon, { backgroundColor: COLORS.tilePeach }]}>
+              <Ionicons name="camera-outline" size={24} color="#B45309" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sourceTitle}>Take Photo Using Camera</Text>
+              <Text style={styles.sourceSub}>
+                Capture product photo now and process immediately
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
+          </Pressable>
+
+          <Pressable
             onPress={pickGallery}
             style={({ pressed }) => [
               styles.sourceCard,
@@ -489,30 +594,71 @@ export default function ProcessHomeScreen({ navigation }) {
             Recent Processing
           </Text>
           {selectedRecentRows.length > 0 ? (
-            <Pressable
-              onPress={handleBulkAddSelectedToProductMaster}
+            <View
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
-                gap: 6,
-                backgroundColor: COLORS.primary,
-                paddingHorizontal: 14,
-                paddingVertical: 8,
-                borderRadius: RADII.pill,
+                flexWrap: 'wrap',
+                gap: 8,
               }}
             >
-              <Ionicons name="add-circle-outline" size={16} color="#FFFFFF" />
-              <Text
-                style={{
-                  color: '#FFFFFF',
-                  fontSize: 12,
-                  fontWeight: '700',
-                  fontFamily: FONT_FAMILY,
-                }}
+              <Pressable
+                onPress={handleBulkAddSelectedToProductMaster}
+                style={({ pressed }) => [
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    backgroundColor: COLORS.primary,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: RADII.pill,
+                    opacity: pressed ? 0.88 : 1,
+                  },
+                ]}
               >
-                Add {selectedRecentRows.length} Selected to Product Master
-              </Text>
-            </Pressable>
+                <Ionicons name="add-circle-outline" size={16} color="#FFFFFF" />
+                <Text
+                  style={{
+                    color: '#FFFFFF',
+                    fontSize: 12,
+                    fontWeight: '700',
+                    fontFamily: FONT_FAMILY,
+                  }}
+                >
+                  Add {selectedRecentRows.length} Selected to Product Master
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setBulkDeleteConfirmItems(selectedRecentRows)}
+                disabled={actionBusy === 'delete'}
+                style={({ pressed }) => [
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    backgroundColor: COLORS.danger,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: RADII.pill,
+                    opacity: actionBusy === 'delete' ? 0.65 : pressed ? 0.88 : 1,
+                  },
+                ]}
+              >
+                <Ionicons name="trash-outline" size={16} color="#FFFFFF" />
+                <Text
+                  style={{
+                    color: '#FFFFFF',
+                    fontSize: 12,
+                    fontWeight: '700',
+                    fontFamily: FONT_FAMILY,
+                  }}
+                >
+                  Delete All
+                </Text>
+              </Pressable>
+            </View>
           ) : null}
         </View>
         {recent.length === 0 ? (
@@ -858,14 +1004,24 @@ export default function ProcessHomeScreen({ navigation }) {
 
       {/* Square Delete Confirmation Banner Modal */}
       <Modal
-        visible={Boolean(deleteConfirmItem)}
+        visible={Boolean(deleteConfirmItem || bulkDeleteConfirmItems?.length)}
         transparent
         animationType="fade"
-        onRequestClose={() => !actionBusy && setDeleteConfirmItem(null)}
+        onRequestClose={() => {
+          if (!actionBusy) {
+            setDeleteConfirmItem(null);
+            setBulkDeleteConfirmItems(null);
+          }
+        }}
       >
         <Pressable
           style={styles.modalOverlay}
-          onPress={() => !actionBusy && setDeleteConfirmItem(null)}
+          onPress={() => {
+            if (!actionBusy) {
+              setDeleteConfirmItem(null);
+              setBulkDeleteConfirmItems(null);
+            }
+          }}
         >
           <Pressable
             style={styles.squareConfirmBanner}
@@ -874,12 +1030,18 @@ export default function ProcessHomeScreen({ navigation }) {
             <View style={styles.squareConfirmIconWrap}>
               <Ionicons name="trash-outline" size={28} color={COLORS.danger} />
             </View>
-            <Text style={styles.squareConfirmTitle}>Delete Image?</Text>
-            <Text style={styles.squareConfirmMsg}>
-              Are you sure you want to permanently delete this processed image
-              from history?
+            <Text style={styles.squareConfirmTitle}>
+              {bulkDeleteConfirmItems?.length
+                ? `Delete ${bulkDeleteConfirmItems.length} ${bulkDeleteConfirmItems.length === 1 ? 'Image' : 'Images'}?`
+                : 'Delete Image?'}
             </Text>
-            {resolveMediaUrl(
+            <Text style={styles.squareConfirmMsg}>
+              {bulkDeleteConfirmItems?.length
+                ? `Are you sure you want to permanently delete all ${bulkDeleteConfirmItems.length} selected processed images from history?`
+                : 'Are you sure you want to permanently delete this processed image from history?'}
+            </Text>
+            {!bulkDeleteConfirmItems?.length &&
+            resolveMediaUrl(
               deleteConfirmItem?.thumbnail_url || deleteConfirmItem?.images?.[0]
             ) ? (
               <Image
@@ -896,7 +1058,10 @@ export default function ProcessHomeScreen({ navigation }) {
             <View style={styles.squareConfirmBtnRow}>
               <Pressable
                 disabled={actionBusy === 'delete'}
-                onPress={() => setDeleteConfirmItem(null)}
+                onPress={() => {
+                  setDeleteConfirmItem(null);
+                  setBulkDeleteConfirmItems(null);
+                }}
                 style={({ pressed }) => [
                   styles.squareConfirmNoBtn,
                   pressed && { opacity: 0.85 },
@@ -906,7 +1071,11 @@ export default function ProcessHomeScreen({ navigation }) {
               </Pressable>
               <Pressable
                 disabled={actionBusy === 'delete'}
-                onPress={() => executeDeleteRecent(deleteConfirmItem)}
+                onPress={() =>
+                  bulkDeleteConfirmItems?.length
+                    ? executeDeleteBulkRecent(bulkDeleteConfirmItems)
+                    : executeDeleteRecent(deleteConfirmItem)
+                }
                 style={({ pressed }) => [
                   styles.squareConfirmYesBtn,
                   pressed && { opacity: 0.9 },
@@ -915,7 +1084,9 @@ export default function ProcessHomeScreen({ navigation }) {
                 {actionBusy === 'delete' ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.squareConfirmYesText}>Yes, Delete</Text>
+                  <Text style={styles.squareConfirmYesText}>
+                    {bulkDeleteConfirmItems?.length ? 'Yes, Delete All' : 'Yes, Delete'}
+                  </Text>
                 )}
               </Pressable>
             </View>

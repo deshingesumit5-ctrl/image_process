@@ -108,13 +108,46 @@ class ProductController extends Controller
         return redirect()->route('products.index')->with('success', 'Product deleted successfully.');
     }
 
-    public function destroyImage(Product $product, ProductImage $image)
+    public function destroyImage(Request $request, Product $product, ProductImage $image)
     {
         abort_unless($image->product_id === $product->id, 404);
         \App\Support\MediaStorage::delete(array_filter([$image->original_path, $image->processed_path]));
         $image->delete();
 
+        if ($request->expectsJson()) {
+            return response()->json(['deleted' => true]);
+        }
+
         return back()->with('success', 'Image deleted.');
+    }
+
+    public function replaceImage(Request $request, Product $product, ProductImage $image, ImageProcessingService $processor)
+    {
+        abort_unless($image->product_id === $product->id, 404);
+
+        $request->validate([
+            'image' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,gif,bmp,avif,heic,heif,tif,tiff', 'max:20480'],
+        ]);
+
+        \App\Support\MediaStorage::delete(array_filter([$image->original_path, $image->processed_path]));
+
+        $path = $processor->storeUpload($request->file('image'));
+        $image->original_path = $path;
+        $image->processed_path = $product->keep_original ? $path : null;
+        $image->is_processed = false;
+        $image->save();
+
+        $url = \App\Support\MediaStorage::url($image->displayPath());
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'id' => $image->id,
+                'url' => $url,
+                'message' => 'Image updated.',
+            ]);
+        }
+
+        return back()->with('success', 'Image updated.');
     }
 
     private function persist(Request $request, Product $product, ImageProcessingService $processor): Product

@@ -75,6 +75,7 @@ export default function AddToProductModal({
   const [pmDesignNumber, setPmDesignNumber] = useState('');
   const [pmColors, setPmColors] = useState(['']);
   const [pmExtraImages, setPmExtraImages] = useState([]);
+  const [pmFailedPreviewKeys, setPmFailedPreviewKeys] = useState({});
   const [pmBarcode, setPmBarcode] = useState('');
   const [pmDisplayOrder, setPmDisplayOrder] = useState('1');
   const [pmKeepOriginal, setPmKeepOriginal] = useState(false);
@@ -151,6 +152,7 @@ export default function AddToProductModal({
           .filter(Boolean);
     setPmColors(initColors.length ? initColors : ['']);
     setPmExtraImages([]);
+    setPmFailedPreviewKeys({});
     setPmBarcode('');
     setPmDisplayOrder('1');
     setPmKeepOriginal(false);
@@ -368,15 +370,28 @@ export default function AddToProductModal({
       });
 
       const allResolvedUris = [];
+      let uploadedCount = 0;
       for (let i = 0; i < allModalImages.length; i += 1) {
         const item = allModalImages[i];
         const rawUri = item?.remoteUrl || item?.uri || item;
-        allResolvedUris.push(resolveMediaUrl(rawUri));
-        const uploadUri =
-          Platform.OS === 'web'
-            ? resolveMediaUrl(rawUri, { corsSafe: true })
-            : await persistLocalImage(rawUri);
-        await appendImageFile(form, uploadUri, i);
+        const resolved = resolveMediaUrl(rawUri);
+        try {
+          const uploadUri =
+            Platform.OS === 'web'
+              ? resolveMediaUrl(rawUri, { corsSafe: true })
+              : await persistLocalImage(rawUri);
+          await appendImageFile(form, uploadUri, uploadedCount);
+          allResolvedUris.push(resolved);
+          uploadedCount += 1;
+        } catch {
+          // Skip legacy/broken image URLs when other valid images are present
+        }
+      }
+
+      if (uploadedCount === 0) {
+        throw new Error(
+          'Could not read the selected image(s) for upload. Please remove missing images or add a valid image.'
+        );
       }
 
       const createdRes = await api.createProduct(token, form);
@@ -966,14 +981,37 @@ export default function AddToProductModal({
               contentContainerStyle={{ gap: 10, paddingVertical: 4 }}
             >
               {allModalImages.map((it, idx) => {
+                const previewKey = it?.key || String(idx);
                 const uri = resolveMediaUrl(it?.uri || it?.remoteUrl || it);
+                const failed = Boolean(pmFailedPreviewKeys[previewKey]);
                 return (
-                  <View key={it?.key || String(idx)} style={styles.pmImgPreviewBox}>
-                    <Image
-                      source={{ uri }}
-                      style={styles.pmImgPreview}
-                      resizeMode="cover"
-                    />
+                  <View key={previewKey} style={styles.pmImgPreviewBox}>
+                    {uri && !failed ? (
+                      <Image
+                        source={{ uri }}
+                        style={styles.pmImgPreview}
+                        resizeMode="cover"
+                        onError={() =>
+                          setPmFailedPreviewKeys((prev) => ({
+                            ...prev,
+                            [previewKey]: true,
+                          }))
+                        }
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.pmImgPreview,
+                          { alignItems: 'center', justifyContent: 'center' },
+                        ]}
+                      >
+                        <Ionicons
+                          name="image-outline"
+                          size={22}
+                          color={COLORS.textMuted}
+                        />
+                      </View>
+                    )}
                   </View>
                 );
               })}

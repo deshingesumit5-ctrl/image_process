@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../auth';
 import { useDrawer } from '../drawer';
 import { COLORS, FONT_FAMILY, getInitials, useResponsive } from '../theme';
+import CatalogSearchModal from './CatalogSearchModal';
 import { AvatarCircle } from './ui';
 
 export const NAV_ITEMS = [
@@ -30,6 +31,7 @@ export default function AppHeader({
   const nav = useNavigation();
   const insets = useSafeAreaInsets();
   const { isDesktop, containerMaxWidth, horizontalPadding } = useResponsive();
+  const [searchOpen, setSearchOpen] = useState(false);
   const initials = getInitials(user?.name);
 
   const handleBack = () => {
@@ -39,7 +41,7 @@ export default function AppHeader({
 
   const handleSearch = () => {
     if (onSearchPress) return onSearchPress();
-    nav.navigate('Categories', { screen: 'Products', params: { q: '' } });
+    setSearchOpen(true);
   };
 
   const goTab = (name) => {
@@ -148,6 +150,35 @@ export default function AppHeader({
           ) : null}
         </View>
       </View>
+
+      <CatalogSearchModal
+        visible={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelectCategory={(cat) => {
+          setSearchOpen(false);
+          nav.navigate('Categories', {
+            screen: 'SubCategories',
+            initial: false,
+            params: { category: cat },
+          });
+        }}
+        onSelectProduct={(prod) => {
+          setSearchOpen(false);
+          nav.navigate('Categories', {
+            screen: 'ProductDetail',
+            initial: false,
+            params: { id: prod.id, product: prod },
+          });
+        }}
+        onSubmitQuery={(query) => {
+          setSearchOpen(false);
+          nav.navigate('Categories', {
+            screen: 'Products',
+            initial: false,
+            params: { q: query },
+          });
+        }}
+      />
     </View>
   );
 }

@@ -25,6 +25,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/products', [CatalogController::class, 'products'])->middleware('module:product');
     Route::post('/products', [CatalogController::class, 'store'])->middleware('module:product');
     Route::get('/products/{product}', [CatalogController::class, 'show'])->middleware('module:product');
+    Route::match(['patch', 'put', 'post'], '/products/{product}/rename', [CatalogController::class, 'rename'])->middleware('module:product');
 
     Route::get('/backgrounds', [BackgroundApiController::class, 'index']);
 

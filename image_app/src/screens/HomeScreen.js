@@ -1,5 +1,6 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -15,8 +16,13 @@ import {
   enrichCategoriesWithProducts,
   fetchAllCategories,
   fetchAllProductsWithMeta,
+  resolveMediaUrl,
 } from '../api';
 import { useAuth } from '../auth';
+import CatalogSearchModal, {
+  matchesCategoryQuery,
+  matchesProductQuery,
+} from '../components/CatalogSearchModal';
 import { COLORS, FONT_FAMILY, RADII, SHADOWS, useResponsive } from '../theme';
 import {
   Card,
@@ -38,10 +44,12 @@ export default function HomeScreen() {
   const nav = useNavigation();
   const { isDesktop, isMobile, categoryCols, contentWidth } = useResponsive();
   const [q, setQ] = useState('');
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [shortCount, setShortCount] = useState(0);
   const [totalProducts, setTotalProducts] = useState(0);
   const [processedImages, setProcessedImages] = useState(0);
   const [categories, setCategories] = useState([]);
+  const [allProducts, setAllProducts] = useState([]);
 
   useFocusEffect(
     useCallback(() => {
@@ -92,6 +100,7 @@ export default function HomeScreen() {
         );
         setProcessedImages(nextProcessedImages);
 
+        setAllProducts(rawProds);
         setCategories(enrichCategoriesWithProducts(rawCats, rawProds));
       })();
       return () => {
@@ -100,7 +109,27 @@ export default function HomeScreen() {
     }, [token])
   );
 
-  const search = () => nav.navigate('Categories', { screen: 'Products', params: { q } });
+  const trimmedQ = q.trim();
+  const liveCategories = useMemo(
+    () => (trimmedQ ? categories.filter((c) => matchesCategoryQuery(c, trimmedQ)) : []),
+    [categories, trimmedQ]
+  );
+  const liveProducts = useMemo(
+    () => (trimmedQ ? allProducts.filter((p) => matchesProductQuery(p, trimmedQ)) : []),
+    [allProducts, trimmedQ]
+  );
+
+  const search = () => {
+    if (!trimmedQ) {
+      setSearchModalOpen(true);
+      return;
+    }
+    nav.navigate('Categories', {
+      screen: 'Products',
+      initial: false,
+      params: { q: trimmedQ },
+    });
+  };
 
   const webHeroGrad =
     Platform.OS === 'web'
@@ -172,15 +201,129 @@ export default function HomeScreen() {
                 placeholderTextColor={COLORS.textLight}
                 style={styles.searchInput}
               />
+              {q.length > 0 ? (
+                <Pressable onPress={() => setQ('')} hitSlop={8} accessibilityLabel="Clear search">
+                  <Ionicons name="close-circle" size={18} color={COLORS.textMuted} />
+                </Pressable>
+              ) : null}
             </View>
             <Pressable
               onPress={search}
               accessibilityLabel="Search"
               style={({ pressed }) => [styles.filterBtn, pressed && { opacity: 0.85 }]}
             >
-              <Ionicons name="options-outline" size={20} color={COLORS.textDark} />
+              <Ionicons name="search" size={20} color="#FFFFFF" />
             </Pressable>
           </View>
+
+          {trimmedQ ? (
+            <Card style={styles.liveSearchCard}>
+              {liveCategories.length === 0 && liveProducts.length === 0 ? (
+                <Text style={styles.liveEmptyText}>
+                  No matching categories or products for "{trimmedQ}".
+                </Text>
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {liveCategories.length > 0 ? (
+                    <View style={{ gap: 6 }}>
+                      <Text style={styles.liveSectionTitle}>
+                        Categories ({liveCategories.length})
+                      </Text>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ gap: 8 }}
+                      >
+                        {liveCategories.slice(0, 8).map((cat) => (
+                          <Pressable
+                            key={`live-cat-${cat.id}`}
+                            onPress={() =>
+                              nav.navigate('Categories', {
+                                screen: 'SubCategories',
+                                initial: false,
+                                params: { category: cat },
+                              })
+                            }
+                            style={styles.liveCatChip}
+                          >
+                            <Ionicons name="grid-outline" size={14} color={COLORS.primaryText} />
+                            <Text style={styles.liveCatChipText} numberOfLines={1}>
+                              {cat.name}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  ) : null}
+
+                  {liveProducts.length > 0 ? (
+                    <View style={{ gap: 6 }}>
+                      <View style={styles.liveProductsHeader}>
+                        <Text style={styles.liveSectionTitle}>
+                          Products ({liveProducts.length})
+                        </Text>
+                        <Pressable onPress={search}>
+                          <Text style={styles.liveViewAll}>View All</Text>
+                        </Pressable>
+                      </View>
+                      {liveProducts.slice(0, 5).map((prod) => {
+                        const thumb = resolveMediaUrl(
+                          prod.images?.[0]?.url || prod.images?.[0]?.original_url
+                        );
+                        return (
+                          <Pressable
+                            key={`live-prod-${prod.id}`}
+                            onPress={() =>
+                              nav.navigate('Categories', {
+                                screen: 'ProductDetail',
+                                initial: false,
+                                params: { id: prod.id, product: prod },
+                              })
+                            }
+                            style={styles.liveProdRow}
+                          >
+                            <View style={styles.liveProdThumb}>
+                              {thumb ? (
+                                <Image
+                                  source={{ uri: thumb }}
+                                  style={{ width: '100%', height: '100%' }}
+                                  resizeMode="cover"
+                                />
+                              ) : (
+                                <Ionicons
+                                  name="shirt-outline"
+                                  size={16}
+                                  color={COLORS.primary}
+                                />
+                              )}
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.liveProdTitle} numberOfLines={1}>
+                                {prod.name}
+                              </Text>
+                              <Text style={styles.liveProdSub} numberOfLines={1}>
+                                {[
+                                  prod.category?.name,
+                                  prod.product_code || prod.design_number,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </Text>
+                            </View>
+                            <Ionicons
+                              name="chevron-forward"
+                              size={16}
+                              color={COLORS.textMuted}
+                            />
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
+              )}
+            </Card>
+          ) : null}
 
           {/* 4 Quick Tiles: Image Processing, Background Master, Product Master, Shortlist */}
           <View style={[styles.tilesRow, isMobile && { gap: 8 }]}>
@@ -352,6 +495,37 @@ export default function HomeScreen() {
           ))}
         </View>
       )}
+
+      <CatalogSearchModal
+        visible={searchModalOpen}
+        initialQuery={q}
+        onClose={() => setSearchModalOpen(false)}
+        onSelectCategory={(cat) => {
+          setSearchModalOpen(false);
+          nav.navigate('Categories', {
+            screen: 'SubCategories',
+            initial: false,
+            params: { category: cat },
+          });
+        }}
+        onSelectProduct={(prod) => {
+          setSearchModalOpen(false);
+          nav.navigate('Categories', {
+            screen: 'ProductDetail',
+            initial: false,
+            params: { id: prod.id, product: prod },
+          });
+        }}
+        onSubmitQuery={(query) => {
+          setSearchModalOpen(false);
+          setQ(query);
+          nav.navigate('Categories', {
+            screen: 'Products',
+            initial: false,
+            params: { q: query },
+          });
+        }}
+      />
     </PageContainer>
   );
 }
@@ -502,12 +676,88 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 16,
-    backgroundColor: COLORS.card,
+    backgroundColor: COLORS.primary,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',
     ...SHADOWS.soft,
+  },
+  liveSearchCard: {
+    padding: 12,
+  },
+  liveEmptyText: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    paddingVertical: 8,
+    fontFamily: FONT_FAMILY,
+  },
+  liveSectionTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.primaryText,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    fontFamily: FONT_FAMILY,
+  },
+  liveCatChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  liveCatChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.primaryText,
+    fontFamily: FONT_FAMILY,
+  },
+  liveProductsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  liveViewAll: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+    fontFamily: FONT_FAMILY,
+  },
+  liveProdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: COLORS.bg,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 8,
+  },
+  liveProdThumb: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  liveProdTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textDark,
+    fontFamily: FONT_FAMILY,
+  },
+  liveProdSub: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    fontFamily: FONT_FAMILY,
   },
   tilesRow: {
     flexDirection: 'row',

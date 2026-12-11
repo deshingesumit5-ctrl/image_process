@@ -52,6 +52,8 @@ class CatalogController extends Controller
                         ->orWhere('design_number', $like, "%{$term}%")
                         ->orWhere('barcode', $like, "%{$term}%")
                         ->when(Product::hasProductCodeColumn(), fn ($c) => $c->orWhere('product_code', $like, "%{$term}%"))
+                        ->orWhereHas('category', fn ($cat) => $cat->where('name', $like, "%{$term}%"))
+                        ->orWhereHas('subCategory', fn ($sub) => $sub->where('name', $like, "%{$term}%"))
                         ->orWhereHas('sizes', fn ($s) => $s->where('size', $like, "%{$term}%"));
                 });
             })
@@ -67,6 +69,24 @@ class CatalogController extends Controller
         $product->load(['category', 'subCategory', 'sizes', 'images']);
 
         return response()->json(['data' => $this->productPayload($product)]);
+    }
+
+    public function rename(Request $request, Product $product)
+    {
+        $request->merge(['name' => trim((string) $request->input('name', ''))]);
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+        ]);
+
+        $product->name = $data['name'];
+        $product->save();
+        $product->load(['category', 'subCategory', 'sizes', 'images']);
+
+        return response()->json([
+            'data' => $this->productPayload($product),
+            'message' => 'Product renamed successfully.',
+        ]);
     }
 
     public function store(Request $request, ImageProcessingService $processor)

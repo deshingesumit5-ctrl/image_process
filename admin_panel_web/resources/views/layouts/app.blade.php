@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ $title ?? 'Admin Panel Web' }}</title>
     <link rel="icon" type="image/png" href="{{ asset('rcd-logo.png') }}?v=rcd">
     <link rel="shortcut icon" type="image/png" href="{{ asset('rcd-logo.png') }}?v=rcd">
@@ -289,6 +290,31 @@
       });
     });
   });
+
+  (function () {
+    var keepAliveUrl = "{{ route('session.keep-alive') }}";
+    function pingSession() {
+      fetch(keepAliveUrl, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+      })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+          if (!data || !data.csrf_token) return;
+          var meta = document.querySelector('meta[name="csrf-token"]');
+          if (meta) meta.setAttribute('content', data.csrf_token);
+          document.querySelectorAll('input[name="_token"]').forEach(function (el) {
+            el.value = data.csrf_token;
+          });
+        })
+        .catch(function () {});
+    }
+    setInterval(pingSession, 10 * 60 * 1000);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') pingSession();
+    });
+  })();
 </script>
 </body>
 </html>

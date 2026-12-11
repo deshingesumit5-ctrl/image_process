@@ -34,7 +34,7 @@ class LoginController extends Controller
             return back()->withErrors(['email' => 'This account is inactive.'])->onlyInput('email');
         }
 
-        Auth::login($user, $request->boolean('remember'));
+        Auth::login($user, true);
         $request->session()->regenerate();
 
         return redirect()->intended(route('dashboard'));

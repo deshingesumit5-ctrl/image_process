@@ -23,6 +23,10 @@
         orientation: 'vertical',
         colors: [''],
         existingImages: [],
+        selectedFiles: [],
+        replaceNewIndex: null,
+        replaceExistingIndex: null,
+        imageMutated: false,
         sizes: [{ size: 'M', rate: 450 }, { size: 'L', rate: 470 }, { size: 'XL', rate: 490 }],
 
         generateNextCode() {
@@ -36,6 +40,148 @@
                 n++;
             }
             return 'PRD-' + Math.floor(1000 + Math.random() * 9000);
+        },
+
+        resetSelectedFiles() {
+            this.selectedFiles.forEach((item) => {
+                if (item && item.url) URL.revokeObjectURL(item.url);
+            });
+            this.selectedFiles = [];
+            this.replaceNewIndex = null;
+            this.replaceExistingIndex = null;
+            if (this.$refs.newImagesInput) {
+                this.$refs.newImagesInput.value = '';
+            }
+            if (this.$refs.replaceFileInput) {
+                this.$refs.replaceFileInput.value = '';
+            }
+        },
+
+        syncFileInput() {
+            if (!this.$refs.newImagesInput) return;
+            const dt = new DataTransfer();
+            this.selectedFiles.forEach((item) => {
+                if (item && item.file) dt.items.add(item.file);
+            });
+            this.$refs.newImagesInput.files = dt.files;
+        },
+
+        handleNewFilesChange(e) {
+            const files = Array.from(e.target.files || []);
+            if (!files.length) return;
+            const added = files.map((file) => ({
+                file,
+                url: URL.createObjectURL(file),
+                name: file.name,
+                previewFailed: false,
+            }));
+            this.selectedFiles = [...this.selectedFiles, ...added];
+            this.syncFileInput();
+        },
+
+        removeNewImage(idx) {
+            const removed = this.selectedFiles[idx];
+            if (removed && removed.url) URL.revokeObjectURL(removed.url);
+            this.selectedFiles = this.selectedFiles.filter((_, i) => i !== idx);
+            this.syncFileInput();
+        },
+
+        editNewImage(idx) {
+            this.replaceNewIndex = idx;
+            this.replaceExistingIndex = null;
+            if (this.$refs.replaceFileInput) {
+                this.$refs.replaceFileInput.value = '';
+                this.$refs.replaceFileInput.click();
+            }
+        },
+
+        editExistingImage(idx) {
+            this.replaceExistingIndex = idx;
+            this.replaceNewIndex = null;
+            if (this.$refs.replaceFileInput) {
+                this.$refs.replaceFileInput.value = '';
+                this.$refs.replaceFileInput.click();
+            }
+        },
+
+        async handleReplaceFileChange(e) {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            if (this.replaceNewIndex !== null) {
+                const idx = this.replaceNewIndex;
+                const old = this.selectedFiles[idx];
+                if (old && old.url) URL.revokeObjectURL(old.url);
+                const updated = {
+                    file,
+                    url: URL.createObjectURL(file),
+                    name: file.name,
+                    previewFailed: false,
+                };
+                this.selectedFiles = this.selectedFiles.map((it, i) => (i === idx ? updated : it));
+                this.replaceNewIndex = null;
+                this.syncFileInput();
+                return;
+            }
+            if (this.replaceExistingIndex !== null && this.prodId) {
+                const idx = this.replaceExistingIndex;
+                const existing = this.existingImages[idx];
+                this.replaceExistingIndex = null;
+                if (!existing || !existing.id) return;
+                const formData = new FormData();
+                formData.append('image', file);
+                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                try {
+                    const res = await fetch('{{ url('products') }}/' + this.prodId + '/images/' + existing.id + '/replace', {
+                        method: 'POST',
+                        headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' },
+                        body: formData,
+                        credentials: 'same-origin'
+                    });
+                    const data = await res.json();
+                    if (res.ok && data.url) {
+                        const sep = data.url.includes('?') ? '&' : '?';
+                        this.existingImages = this.existingImages.map((it, i) =>
+                            i === idx ? { ...it, url: data.url + sep + 't=' + Date.now() } : it
+                        );
+                        this.imageMutated = true;
+                    } else {
+                        alert(data.message || 'Could not update image.');
+                    }
+                } catch (err) {
+                    alert('Could not update image.');
+                }
+            }
+        },
+
+        async deleteExistingImage(idx) {
+            const existing = this.existingImages[idx];
+            if (!existing || !existing.id || !this.prodId) return;
+            if (!confirm('Delete this image?')) return;
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            try {
+                const res = await fetch('{{ url('products') }}/' + this.prodId + '/images/' + existing.id, {
+                    method: 'DELETE',
+                    headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' },
+                    credentials: 'same-origin'
+                });
+                if (res.ok) {
+                    this.existingImages = this.existingImages.filter((_, i) => i !== idx);
+                    this.imageMutated = true;
+                } else {
+                    alert('Could not delete image.');
+                }
+            } catch (err) {
+                alert('Could not delete image.');
+            }
+        },
+
+        closeModal() {
+            this.showModal = false;
+            this.resetSelectedFiles();
+            if (this.imageMutated) {
+                this.imageMutated = false;
+                window.location.reload();
+            }
         },
 
         openCreateModal() {
@@ -53,11 +199,13 @@
             this.orientation = 'vertical';
             this.colors = [''];
             this.existingImages = [];
+            this.imageMutated = false;
+            this.resetSelectedFiles();
             this.sizes = [{ size: 'M', rate: 450 }, { size: 'L', rate: 470 }, { size: 'XL', rate: 490 }];
             this.showModal = true;
         },
 
-        openEditModal(p, resolvedCode, parsedColors, imgUrls) {
+        openEditModal(p, resolvedCode, parsedColors, imgObjects) {
             this.editMode = true;
             this.modalTitle = 'Edit Product';
             this.actionUrl = '{{ url('products') }}/' + p.id;
@@ -74,7 +222,9 @@
             this.orientation = p.orientation || 'vertical';
             this.colors = (parsedColors && parsedColors.length) ? [...parsedColors] : (p.colour ? p.colour.split(',').map(c => c.trim()).filter(Boolean) : ['']);
             if (!this.colors.length) this.colors = [''];
-            this.existingImages = Array.isArray(imgUrls) ? imgUrls : [];
+            this.existingImages = Array.isArray(imgObjects) ? imgObjects : [];
+            this.imageMutated = false;
+            this.resetSelectedFiles();
             this.sizes = p.sizes && p.sizes.length ? p.sizes.map(s => ({ size: s.size, rate: s.rate })) : [{ size: 'M', rate: 450 }];
             this.showModal = true;
         },
@@ -185,6 +335,10 @@
                             @php
                                 $allImages = $product->images ?? collect();
                                 $allImageUrls = $allImages->map(fn($im) => \App\Support\MediaStorage::url($im->displayPath()))->values()->all();
+                                $allImageObjects = $allImages->map(fn($im) => [
+                                    'id' => $im->id,
+                                    'url' => \App\Support\MediaStorage::url($im->displayPath()),
+                                ])->values()->all();
                                 $pCode = $product->resolvedProductCode();
                                 $colorsList = $product->colorsList();
                             @endphp
@@ -264,7 +418,7 @@
                                 </td>
                                 <td class="px-5 py-4 text-right">
                                     <div class="flex items-center justify-end space-x-2">
-                                        <button type="button" @click='openEditModal(@json($product), @json($pCode), @json($colorsList), @json($allImageUrls))' class="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition" title="Edit Product">
+                                        <button type="button" @click='openEditModal(@json($product), @json($pCode), @json($colorsList), @json($allImageObjects))' class="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition" title="Edit Product">
                                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
                                         </button>
                                         <form method="POST" action="{{ route('products.destroy', $product) }}" onsubmit="return confirm('Are you sure you want to delete this product?')" class="inline-block">
@@ -297,10 +451,10 @@
 
         <!-- Add/Edit Product Modal Popup -->
         <div x-show="showModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm overflow-y-auto" x-cloak x-transition>
-            <div @click.outside="showModal = false" class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 border border-slate-100 relative my-8 max-h-[92vh] overflow-y-auto">
+            <div @click.outside="closeModal()" class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 border border-slate-100 relative my-8 max-h-[92vh] overflow-y-auto">
                 <div class="flex items-center justify-between border-b border-slate-100 pb-4 mb-4">
                     <h3 class="text-lg font-bold text-slate-900" x-text="modalTitle"></h3>
-                    <button type="button" @click.prevent="showModal = false" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+                    <button type="button" @click.prevent="closeModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
                 </div>
@@ -432,13 +586,54 @@
 
                     <div>
                         <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Upload Product Images (Multiple Allowed)</label>
-                        <input type="file" name="images[]" multiple accept="image/*" class="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 transition">
+                        <input type="file" x-ref="replaceFileInput" accept="image/*" class="hidden" @change="handleReplaceFileChange($event)">
+                        <input type="file" x-ref="newImagesInput" name="images[]" multiple accept="image/*" @change="handleNewFilesChange($event)" class="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 transition">
+
+                        <template x-if="selectedFiles.length > 0">
+                            <div class="mt-3">
+                                <p class="text-xs font-semibold text-emerald-700 uppercase mb-2">Selected Images (<span x-text="selectedFiles.length"></span>)</p>
+                                <div class="flex flex-wrap gap-3">
+                                    <template x-for="(item, sIdx) in selectedFiles" :key="sIdx + '-' + item.name">
+                                        <div class="w-24 rounded-xl border border-slate-200 bg-slate-50 p-1.5 shadow-sm flex flex-col">
+                                            <div class="w-full h-24 rounded-lg overflow-hidden bg-white border border-slate-100 flex items-center justify-center">
+                                                <template x-if="!item.previewFailed">
+                                                    <img :src="item.url" :alt="item.name" @error="item.previewFailed = true" class="w-full h-full object-cover">
+                                                </template>
+                                                <template x-if="item.previewFailed">
+                                                    <span class="text-[10px] font-bold text-slate-400 px-1 text-center break-all" x-text="item.name"></span>
+                                                </template>
+                                            </div>
+                                            <p class="text-[10px] text-slate-600 truncate mt-1 px-0.5" x-text="item.name"></p>
+                                            <div class="flex items-center justify-center gap-2 mt-1.5 pt-1 border-t border-slate-200/80">
+                                                <button type="button" @click="editNewImage(sIdx)" title="Edit / Replace Image" aria-label="Edit image" class="p-1.5 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 transition">
+                                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                                                </button>
+                                                <button type="button" @click="removeNewImage(sIdx)" title="Delete Image" aria-label="Delete image" class="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 transition">
+                                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+
                         <template x-if="existingImages.length > 0">
                             <div class="mt-3">
                                 <p class="text-xs font-semibold text-slate-500 uppercase mb-2">Linked Product Images (<span x-text="existingImages.length"></span>)</p>
-                                <div class="flex flex-wrap gap-2">
-                                    <template x-for="(imgUrl, iIdx) in existingImages" :key="iIdx">
-                                        <img :src="imgUrl" class="w-14 h-16 rounded-xl object-cover border border-slate-200 shadow-sm">
+                                <div class="flex flex-wrap gap-3">
+                                    <template x-for="(imgObj, iIdx) in existingImages" :key="imgObj.id || iIdx">
+                                        <div class="w-24 rounded-xl border border-slate-200 bg-slate-50 p-1.5 shadow-sm flex flex-col">
+                                            <img :src="imgObj.url" class="w-full h-24 rounded-lg object-cover border border-slate-100 bg-white">
+                                            <div class="flex items-center justify-center gap-2 mt-1.5 pt-1 border-t border-slate-200/80">
+                                                <button type="button" @click="editExistingImage(iIdx)" title="Edit / Replace Image" aria-label="Edit image" class="p-1.5 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 transition">
+                                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                                                </button>
+                                                <button type="button" @click="deleteExistingImage(iIdx)" title="Delete Image" aria-label="Delete image" class="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 transition">
+                                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                                                </button>
+                                            </div>
+                                        </div>
                                     </template>
                                 </div>
                             </div>
@@ -446,7 +641,7 @@
                     </div>
 
                     <div class="flex items-center justify-end space-x-3 pt-4 border-t border-slate-100">
-                        <button type="button" @click="showModal = false" class="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-medium text-sm hover:bg-slate-50 transition">
+                        <button type="button" @click="closeModal()" class="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-medium text-sm hover:bg-slate-50 transition">
                             Cancel
                         </button>
                         <button type="submit" class="px-6 py-2.5 rounded-xl bg-[#00A86B] hover:bg-[#00915c] text-white font-semibold text-sm shadow-sm transition">

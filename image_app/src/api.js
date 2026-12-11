@@ -3,7 +3,8 @@ import { API_URL, MEDIA_BASE_URL, getCandidateApiUrls } from "./config";
 
 const API_URL_KEY = "api_url";
 const PRODUCT_EXTRA_META_KEY = "@rcd_product_extra_meta_v1";
-const TIMEOUT_MS = 25000;
+const TIMEOUT_MS = 45000;
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
 
 async function getLocalProductMetaMap() {
   try {
@@ -113,9 +114,16 @@ export function resolveMediaUrl(url, { corsSafe = false } = {}) {
       const parsed = new URL(trimmed);
       const api = new URL(origin);
       const shouldRewriteHost =
-        ["127.0.0.1", "localhost", "10.0.2.2", "image-admin-panel-6ib5.onrender.com"].includes(
-          parsed.hostname,
-        ) || parsed.hostname.startsWith("192.168.");
+        [
+          "127.0.0.1",
+          "localhost",
+          "10.0.2.2",
+          "image-admin-panel-6ib5.onrender.com",
+          "13.233.117.126.sslip.io",
+          "13.233.117.126",
+        ].includes(parsed.hostname) ||
+        parsed.hostname.startsWith("192.168.") ||
+        parsed.hostname.endsWith(".sslip.io");
       if (shouldRewriteHost) {
         parsed.protocol = api.protocol;
         parsed.hostname = api.hostname;
@@ -225,6 +233,8 @@ async function requestOnce(
   }
 }
 
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function request(path, options = {}) {
   const urls = [
     activeApiUrl,
@@ -232,19 +242,27 @@ async function request(path, options = {}) {
       .map(withApi)
       .filter((url) => url !== activeApiUrl),
   ];
+  const maxAttempts = options.isMultipart ? 1 : 2;
   let lastError;
 
   for (const baseUrl of urls) {
-    try {
-      const json = rewriteMediaDeep(await requestOnce(baseUrl, path, options));
-      if (baseUrl !== activeApiUrl) {
-        rememberApiUrl(baseUrl);
-      }
-      return json;
-    } catch (error) {
-      lastError = error;
-      if (error?.status) {
-        throw error;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const json = rewriteMediaDeep(await requestOnce(baseUrl, path, options));
+        if (baseUrl !== activeApiUrl) {
+          rememberApiUrl(baseUrl);
+        }
+        return json;
+      } catch (error) {
+        lastError = error;
+        const isTransient =
+          !error?.status || TRANSIENT_STATUSES.has(error.status);
+        if (!isTransient) {
+          throw error;
+        }
+        if (attempt < maxAttempts) {
+          await delay(1200);
+        }
       }
     }
   }
@@ -317,6 +335,12 @@ export const api = {
       body: formData,
       isMultipart: true,
       timeout: 60000,
+    }),
+  renameProduct: (token, id, name) =>
+    request(`/products/${id}/rename`, {
+      method: "POST",
+      token,
+      body: { name: String(name || "").trim() },
     }),
   backgrounds: (token, orientation, category_type) =>
     request(
