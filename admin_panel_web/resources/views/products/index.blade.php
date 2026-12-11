@@ -597,7 +597,7 @@
                                         <div class="w-24 rounded-xl border border-slate-200 bg-slate-50 p-1.5 shadow-sm flex flex-col">
                                             <div class="w-full h-24 rounded-lg overflow-hidden bg-white border border-slate-100 flex items-center justify-center">
                                                 <template x-if="!item.previewFailed">
-                                                    <img :src="item.url" :alt="item.name" @error="item.previewFailed = true" class="w-full h-full object-cover">
+                                                    <img :src="item.url" :alt="item.name" x-on:error="item.previewFailed = true" class="w-full h-full object-cover">
                                                 </template>
                                                 <template x-if="item.previewFailed">
                                                     <span class="text-[10px] font-bold text-slate-400 px-1 text-center break-all" x-text="item.name"></span>

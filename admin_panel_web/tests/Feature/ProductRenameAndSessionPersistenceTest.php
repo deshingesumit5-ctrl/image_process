@@ -100,6 +100,19 @@ class ProductRenameAndSessionPersistenceTest extends TestCase
         $this->assertDatabaseMissing('product_images', ['id' => $image->id]);
     }
 
+    public function test_admin_product_master_pages_render_without_blade_errors(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $admin = User::query()->where('email', 'admin@image.test')->firstOrFail();
+        $product = Product::query()->firstOrFail();
+
+        $this->actingAs($admin)->get('/dashboard')->assertStatus(200);
+        $this->actingAs($admin)->get('/products')->assertStatus(200);
+        $this->actingAs($admin)->get('/products/create')->assertStatus(200);
+        $this->actingAs($admin)->get("/products/{$product->id}/edit")->assertStatus(200);
+    }
+
     public function test_api_login_works_independently_when_web_is_not_logged_in_or_logged_out(): void
     {
         $this->seed(DatabaseSeeder::class);
